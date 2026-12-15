@@ -1,0 +1,622 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CITIZEN
+  OFFICER
+  DEPARTMENT_ADMIN
+  CONTRACTOR
+  PLATFORM_ADMIN
+}
+
+enum OtpPurpose {
+  REGISTER
+  LOGIN
+  PASSWORD_RESET
+  PHONE_VERIFY
+  EMAIL_VERIFY
+}
+
+enum OtpChannel {
+  EMAIL
+  SMS
+}
+
+enum ComplaintCategorySlug {
+  GARBAGE_DISPOSAL
+  ROAD_DAMAGE
+  POTHOLE
+  BROKEN_STREETLIGHT
+  DAMAGED_WALL
+  BROKEN_FENCE
+  ROAD_CLEANLINESS
+  PUBLIC_HOSPITAL
+  WATER_SUPPLY
+  WATER_CONTAMINATION
+  DRAINAGE
+  SEWAGE
+  PUBLIC_TOILET
+  FOOTPATH
+  TRAFFIC_SIGNAL
+  PUBLIC_INFRASTRUCTURE
+  OTHER
+}
+
+enum ComplaintStatus {
+  SUBMITTED
+  RECEIVED_BY_CIVIC_VOICE
+  ROUTING_INITIATED
+  DEPARTMENT_DELIVERY_CONFIRMED
+  DEPARTMENT_ACKNOWLEDGED
+  OFFICER_ASSIGNED
+  INVESTIGATION_STARTED
+  ACTION_INITIATED
+  RESOLUTION_SUBMITTED
+  CITIZEN_VERIFICATION
+  CLOSED
+}
+
+enum EscalationLevel {
+  NORMAL
+  ATTENTION_REQUIRED
+  HIGH_COMMUNITY_ATTENTION
+  OVERDUE
+  ESCALATED
+}
+
+enum DispatchChannel {
+  INTERNAL_QUEUE
+  EMAIL
+  WEBHOOK
+  EXPORT_BATCH
+  DEV_SANDBOX
+}
+
+enum DispatchStatus {
+  PENDING
+  SENT
+  DELIVERY_CONFIRMED
+  FAILED
+  ACKNOWLEDGED
+}
+
+enum VerificationStatus {
+  VERIFIED
+  UNVERIFIED
+  DEMO_SAMPLE
+}
+
+enum MediaStage {
+  EVIDENCE
+  INVESTIGATION
+  ACTION_BEFORE
+  ACTION_AFTER
+  RESOLUTION
+}
+
+enum WorkAssignmentStatus {
+  ASSIGNED
+  IN_PROGRESS
+  COMPLETED_PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+}
+
+enum ModerationStatus {
+  OPEN
+  REVIEWED_HIDDEN
+  REVIEWED_DISMISSED
+}
+
+model City {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  state       String
+  country     String   @default("India")
+  centerLat   Float
+  centerLng   Float
+  defaultZoom Int      @default(12)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       User[]
+  wards       Ward[]
+  departments Department[]
+  slaPolicies SLAPolicy[]
+  routingRules RoutingRule[]
+  projects    InfrastructureProject[]
+  complaints  Complaint[]
+}
+
+model User {
+  id              String    @id @default(cuid())
+  fullName        String
+  displayName     String
+  email           String?   @unique
+  phone           String?   @unique
+  passwordHash    String?
+  role            UserRole  @default(CITIZEN)
+  isActive        Boolean   @default(true)
+  isDemo          Boolean   @default(false)
+  emailVerifiedAt DateTime?
+  phoneVerifiedAt DateTime?
+  cityId          String
+  city            City      @relation(fields: [cityId], references: [id])
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  sessions                  Session[]
+  notificationPreference    NotificationPreference?
+  officerProfile            OfficerProfile?
+  contractorProfile         ContractorProfile?
+  reportedComplaints        Complaint[]              @relation("ComplaintReporter")
+  uploadedMedia             ComplaintMedia[]         @relation("MediaUploader")
+  statusChanges             ComplaintStatusHistory[] @relation("StatusChangedBy")
+  supports                  ComplaintSupport[]
+  comments                  Comment[]
+  moderationReportsFiled    ModerationReport[]       @relation("ModerationReporter")
+  moderationReportsReviewed ModerationReport[]       @relation("ModerationReviewer")
+  notifications             Notification[]
+  auditLogs                 AuditLog[]
+  slaUpdates                SLAPolicy[]              @relation("SlaUpdatedBy")
+
+  @@index([cityId, role])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  userAgent String?
+  ipHash    String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model OtpRecord {
+  id          String     @id @default(cuid())
+  identifier  String
+  channel     OtpChannel
+  purpose     OtpPurpose
+  codeHash    String
+  attempts    Int        @default(0)
+  maxAttempts Int        @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  ipHash      String?
+  createdAt   DateTime   @default(now())
+
+  @@index([identifier, purpose, createdAt])
+  @@index([expiresAt])
+}
+
+model NotificationPreference {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  inAppEnabled  Boolean  @default(true)
+  emailEnabled  Boolean  @default(true)
+  smsEnabled    Boolean  @default(false)
+  statusUpdates Boolean  @default(true)
+  commentAlerts Boolean  @default(true)
+  overdueAlerts Boolean  @default(true)
+  updatedAt     DateTime @updatedAt
+}
+
+model Ward {
+  id                 String             @id @default(cuid())
+  cityId             String
+  city               City               @relation(fields: [cityId], references: [id])
+  wardNumber         Int
+  name               String
+  zone               String
+  centerLat          Float
+  centerLng          Float
+  mlaName            String?
+  mlaParty           String?
+  mlaContact         String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  isDemo             Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  officers     OfficerProfile[]
+  routingRules RoutingRule[]
+  projects     InfrastructureProject[]
+  complaints   Complaint[]
+
+  @@unique([cityId, wardNumber])
+  @@index([cityId, name])
+}
+
+model Department {
+  id                 String             @id @default(cuid())
+  cityId             String
+  city               City               @relation(fields: [cityId], references: [id])
+  code               String
+  name               String
+  description        String?
+  officialEmail      String?
+  officialPhone      String?
+  webhookUrl         String?
+  webhookSecretHash  String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  isDemo             Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  officers        OfficerProfile[]
+  routingRules    RoutingRule[]
+  projects        InfrastructureProject[]
+  complaints      Complaint[]
+  dispatchRecords DispatchRecord[]
+
+  @@unique([cityId, code])
+}
+
+model OfficerProfile {
+  id                 String             @id @default(cuid())
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  departmentId       String
+  department         Department         @relation(fields: [departmentId], references: [id])
+  wardId             String?
+  ward               Ward?              @relation(fields: [wardId], references: [id])
+  designation        String
+  employeeCode       String?
+  officialPhone      String?
+  officialEmail      String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  isDemo             Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  assignedComplaints Complaint[]      @relation("AssignedOfficer")
+  assignedWorkOrders WorkAssignment[] @relation("WorkAssignedByOfficer")
+  verifiedWorkOrders WorkAssignment[] @relation("WorkVerifiedByOfficer")
+
+  @@index([departmentId, wardId])
+}
+
+model ContractorProfile {
+  id                 String             @id @default(cuid())
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyName        String
+  registrationNo     String?
+  contactPerson      String
+  officialPhone      String?
+  officialEmail      String?
+  specialties        Json               @default("[]")
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  isDemo             Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  assignedComplaints Complaint[]             @relation("AssignedContractor")
+  workAssignments    WorkAssignment[]
+  projects           InfrastructureProject[]
+}
+
+model InfrastructureProject {
+  id                 String             @id @default(cuid())
+  cityId             String
+  city               City               @relation(fields: [cityId], references: [id])
+  wardId             String?
+  ward               Ward?              @relation(fields: [wardId], references: [id])
+  departmentId       String
+  department         Department         @relation(fields: [departmentId], references: [id])
+  contractorId       String?
+  contractor         ContractorProfile? @relation(fields: [contractorId], references: [id])
+  title              String
+  description        String?
+  budgetLabel        String?
+  status             String             @default("ACTIVE")
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  isDemo             Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  complaints      Complaint[]
+  workAssignments WorkAssignment[]
+
+  @@index([cityId, wardId, departmentId])
+}
+
+model Category {
+  id                    String                @id @default(cuid())
+  slug                  ComplaintCategorySlug @unique
+  name                  String
+  description           String
+  subcategories         Json                  @default("[]")
+  iconName              String
+  severityWeight        Int                   @default(5)
+  defaultDepartmentCode String
+  isActive              Boolean               @default(true)
+  createdAt             DateTime              @default(now())
+
+  slaPolicies  SLAPolicy[]
+  routingRules RoutingRule[]
+  complaints   Complaint[]
+}
+
+model SLAPolicy {
+  id                   String   @id @default(cuid())
+  cityId               String
+  city                 City     @relation(fields: [cityId], references: [id])
+  categoryId           String
+  category             Category @relation(fields: [categoryId], references: [id])
+  acknowledgementHours Int      @default(24)
+  inspectionHours      Int      @default(48)
+  resolutionHours      Int      @default(120)
+  isIndicative         Boolean  @default(true)
+  disclaimerText       String   @default("Indicative Civic Voice platform target; not an official statutory government deadline unless explicitly notified.")
+  updatedById          String?
+  updatedBy            User?    @relation("SlaUpdatedBy", fields: [updatedById], references: [id])
+  updatedAt            DateTime @updatedAt
+
+  @@unique([cityId, categoryId])
+}
+
+model RoutingRule {
+  id                  String          @id @default(cuid())
+  cityId              String
+  city                City            @relation(fields: [cityId], references: [id])
+  categoryId          String
+  category            Category        @relation(fields: [categoryId], references: [id])
+  wardId              String?
+  ward                Ward?           @relation(fields: [wardId], references: [id])
+  departmentId        String
+  department          Department      @relation(fields: [departmentId], references: [id])
+  priority            Int             @default(100)
+  autoDispatchChannel DispatchChannel @default(INTERNAL_QUEUE)
+  isActive            Boolean         @default(true)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([cityId, categoryId, wardId, isActive])
+}
+
+model Complaint {
+  id                   String             @id @default(cuid())
+  complaintCode        String             @unique
+  cityId               String
+  city                 City               @relation(fields: [cityId], references: [id])
+  reporterId           String
+  reporter             User               @relation("ComplaintReporter", fields: [reporterId], references: [id])
+  categoryId           String
+  category             Category           @relation(fields: [categoryId], references: [id])
+  subcategory          String?
+  title                String
+  description          String
+  latitude             Float
+  longitude            Float
+  addressText          String?
+  areaName             String
+  landmark             String?
+  wardId               String?
+  ward                 Ward?              @relation(fields: [wardId], references: [id])
+  status               ComplaintStatus    @default(SUBMITTED)
+  departmentId         String?
+  department           Department?        @relation(fields: [departmentId], references: [id])
+  assignedOfficerId    String?
+  assignedOfficer      OfficerProfile?    @relation("AssignedOfficer", fields: [assignedOfficerId], references: [id])
+  assignedContractorId String?
+  assignedContractor   ContractorProfile? @relation("AssignedContractor", fields: [assignedContractorId], references: [id])
+  projectId            String?
+  project              InfrastructureProject? @relation(fields: [projectId], references: [id])
+  linkedClusterId      String?
+  linkedCluster        Complaint?         @relation("ComplaintCluster", fields: [linkedClusterId], references: [id])
+  clusteredReports     Complaint[]        @relation("ComplaintCluster")
+  supportCount         Int                @default(1)
+  commentCount         Int                @default(0)
+  similarCount         Int                @default(0)
+  voiceIndexScore      Float              @default(10)
+  escalationLevel      EscalationLevel    @default(NORMAL)
+  acknowledgementDueAt DateTime?
+  inspectionDueAt      DateTime?
+  resolutionDueAt      DateTime?
+  acknowledgedAt       DateTime?
+  resolvedAt           DateTime?
+  closedAt             DateTime?
+  isOverdue            Boolean            @default(false)
+  isDemo               Boolean            @default(false)
+  isHidden             Boolean            @default(false)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  media             ComplaintMedia[]
+  statusHistory     ComplaintStatusHistory[]
+  workAssignments   WorkAssignment[]
+  supports          ComplaintSupport[]
+  comments          Comment[]
+  moderationReports ModerationReport[]
+  notifications     Notification[]
+  dispatchRecords   DispatchRecord[]
+
+  @@index([cityId, status, createdAt])
+  @@index([wardId, categoryId])
+  @@index([latitude, longitude])
+  @@index([isOverdue, status])
+  @@index([voiceIndexScore])
+  @@index([departmentId, status])
+  @@index([assignedOfficerId, status])
+  @@index([isDemo])
+}
+
+model ComplaintMedia {
+  id               String     @id @default(cuid())
+  complaintId      String?
+  complaint        Complaint? @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  uploadedById     String
+  uploadedBy       User       @relation("MediaUploader", fields: [uploadedById], references: [id])
+  stage            MediaStage @default(EVIDENCE)
+  mimeType         String
+  fileSizeBytes    Int
+  storageKey       String     @unique
+  originalFilename String
+  createdAt        DateTime   @default(now())
+
+  @@index([complaintId, stage])
+}
+
+model ComplaintStatusHistory {
+  id                String           @id @default(cuid())
+  complaintId       String
+  complaint         Complaint        @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  fromStatus        ComplaintStatus?
+  toStatus          ComplaintStatus
+  changedById       String?
+  changedBy         User?            @relation("StatusChangedBy", fields: [changedById], references: [id])
+  actorRole         UserRole?
+  note              String?
+  isSystemGenerated Boolean          @default(false)
+  createdAt         DateTime         @default(now())
+
+  @@index([complaintId, createdAt])
+}
+
+model WorkAssignment {
+  id                  String               @id @default(cuid())
+  complaintId         String
+  complaint           Complaint            @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  contractorId        String
+  contractor          ContractorProfile    @relation(fields: [contractorId], references: [id])
+  assignedByOfficerId String
+  assignedByOfficer   OfficerProfile       @relation("WorkAssignedByOfficer", fields: [assignedByOfficerId], references: [id])
+  verifiedByOfficerId String?
+  verifiedByOfficer   OfficerProfile?      @relation("WorkVerifiedByOfficer", fields: [verifiedByOfficerId], references: [id])
+  projectId           String?
+  project             InfrastructureProject? @relation(fields: [projectId], references: [id])
+  instructions        String
+  progressNotes       String?
+  deadlineAt          DateTime
+  status              WorkAssignmentStatus @default(ASSIGNED)
+  startedAt           DateTime?
+  completedAt         DateTime?
+  verifiedAt          DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  @@index([contractorId, status])
+  @@index([complaintId])
+}
+
+model ComplaintSupport {
+  id          String    @id @default(cuid())
+  complaintId String
+  complaint   Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+
+  @@unique([complaintId, userId])
+  @@index([userId])
+}
+
+model Comment {
+  id          String    @id @default(cuid())
+  complaintId String
+  complaint   Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User      @relation(fields: [authorId], references: [id])
+  parentId    String?
+  parent      Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies     Comment[] @relation("CommentReplies")
+  body        String
+  isHidden    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  moderationReports ModerationReport[]
+
+  @@index([complaintId, createdAt])
+}
+
+model ModerationReport {
+  id           String           @id @default(cuid())
+  reporterId   String
+  reporter     User             @relation("ModerationReporter", fields: [reporterId], references: [id])
+  complaintId  String?
+  complaint    Complaint?       @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  commentId    String?
+  comment      Comment?         @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  reason       String
+  details      String?
+  status       ModerationStatus @default(OPEN)
+  reviewedById String?
+  reviewedBy   User?            @relation("ModerationReviewer", fields: [reviewedById], references: [id])
+  reviewedAt   DateTime?
+  createdAt    DateTime         @default(now())
+
+  @@index([status, createdAt])
+}
+
+model Notification {
+  id          String     @id @default(cuid())
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  complaintId String?
+  complaint   Complaint? @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  type        String
+  title       String
+  body        String
+  isRead      Boolean    @default(false)
+  readAt      DateTime?
+  createdAt   DateTime   @default(now())
+
+  @@index([userId, isRead, createdAt])
+}
+
+model DispatchRecord {
+  id                  String          @id @default(cuid())
+  complaintId         String
+  complaint           Complaint       @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  departmentId        String
+  department          Department      @relation(fields: [departmentId], references: [id])
+  channel             DispatchChannel
+  status              DispatchStatus  @default(PENDING)
+  attemptCount        Int             @default(0)
+  maxAttempts         Int             @default(5)
+  nextRetryAt         DateTime?
+  payloadSnapshot     Json
+  providerResponse    String?
+  externalReferenceId String?
+  deliveredAt         DateTime?
+  acknowledgedAt      DateTime?
+  lastError           String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([status, nextRetryAt])
+  @@index([complaintId])
+}
+
+model AuditLog {
+  id         String    @id @default(cuid())
+  actorId    String?
+  actor      User?     @relation(fields: [actorId], references: [id])
+  actorRole  UserRole?
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json      @default("{}")
+  ipHash     String?
+  createdAt  DateTime  @default(now())
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+}
