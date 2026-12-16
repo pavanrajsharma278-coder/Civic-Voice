@@ -1,8 +1,9 @@
+import nodemailer from "nodemailer";
 import { getEnv } from "@/lib/env";
 
 export type OtpDeliveryResult = {
   delivered: boolean;
-  provider: "RESEND" | "TWILIO" | "MSG91" | "LOCAL_DEV_MODE" | "MOCK";
+  provider: "SMTP" | "RESEND" | "TWILIO" | "MSG91" | "LOCAL_DEV_MODE" | "MOCK";
   devCode?: string;
   messageId?: string;
   notice: string;
@@ -10,7 +11,7 @@ export type OtpDeliveryResult = {
 
 export type MessageDeliveryResult = {
   sent: boolean;
-  provider: "RESEND" | "TWILIO" | "MSG91" | "UNCONFIGURED";
+  provider: "SMTP" | "RESEND" | "TWILIO" | "MSG91" | "UNCONFIGURED";
   messageId?: string;
   error?: string;
 };
@@ -49,6 +50,60 @@ function parseProviderErrorMessage(raw: string): string {
   }
 }
 
+function buildOtpHtml(code: string, purpose: string, expiryMinutes: number): string {
+  return `
+    <div style="max-width:520px;margin:0 auto;font-family:Inter,Arial,sans-serif;padding:24px;background:#0f172a;color:#f8fafc;border-radius:16px;border:1px solid #1e293b;">
+      <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#60a5fa;font-weight:700;margin-bottom:6px;">
+        CIVIC VOICE • BENGALURU
+      </div>
+      <h2 style="margin:0 0 10px;font-size:20px;color:#ffffff;">Email Verification Code</h2>
+      <p style="color:#cbd5e1;margin:0 0 18px;font-size:14px;line-height:1.5;">
+        Use the 6-digit verification code below for <strong>${purpose.replaceAll("_", " ")}</strong>:
+      </p>
+      <div style="font-size:34px;letter-spacing:8px;font-weight:800;color:#60a5fa;padding:16px 22px;background:#1e293b;border-radius:12px;display:inline-block;border:1px solid #334155;">
+        ${code}
+      </div>
+      <p style="color:#94a3b8;margin-top:18px;font-size:13px;line-height:1.5;">
+        This code expires in <strong>${expiryMinutes} minutes</strong> and allows up to 5 attempts.
+        Never share this code with anyone.
+      </p>
+    </div>
+  `;
+}
+
+async function sendViaSmtp(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<{ messageId?: string }> {
+  const env = getEnv();
+  const transporter = nodemailer.createTransport({
+    host: env.smtpHost,
+    port: env.smtpPort,
+    secure: env.smtpPort === 465,
+    auth: {
+      user: env.smtpUser,
+      pass: env.smtpPass,
+    },
+  });
+
+  const fromAddress =
+    env.emailFrom &&
+    !env.emailFrom.includes("onboarding@resend.dev") &&
+    !env.emailFrom.includes(".local")
+      ? env.emailFrom
+      : `Civic Voice <${env.smtpUser}>`;
+
+  const info = await transporter.sendMail({
+    from: fromAddress,
+    to: params.to,
+    subject: params.subject,
+    html: params.html,
+  });
+
+  return { messageId: info.messageId };
+}
+
 export async function deliverOtp(params: {
   channel: "EMAIL" | "SMS";
   identifier: string;
@@ -75,6 +130,28 @@ export async function deliverOtp(params: {
     };
   }
 
+  if (params.channel === "EMAIL" && env.smtpConfigured) {
+    try {
+      const info = await sendViaSmtp({
+        to: params.identifier,
+        subject: `Civic Voice OTP Code: ${params.code} (Expires in ${expiryMinutes} min)`,
+        html: buildOtpHtml(params.code, params.purpose, expiryMinutes),
+      });
+      return {
+        delivered: true,
+        provider: "SMTP",
+        messageId: info.messageId,
+        notice: `Verification code sent to ${params.identifier}. Valid for ${expiryMinutes} minutes.`,
+      };
+    } catch (err) {
+      throw new EmailDeliveryError(
+        `Email delivery failed via SMTP: ${err instanceof Error ? err.message : "Unknown SMTP error"}`,
+        502,
+        "SMTP"
+      );
+    }
+  }
+
   if (params.channel === "EMAIL" && env.resendConfigured) {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -86,24 +163,7 @@ export async function deliverOtp(params: {
         from: env.emailFrom,
         to: [params.identifier],
         subject: `Civic Voice OTP Code: ${params.code} (Expires in ${expiryMinutes} min)`,
-        html: `
-          <div style="max-width:520px;margin:0 auto;font-family:Inter,Arial,sans-serif;padding:24px;background:#0f172a;color:#f8fafc;border-radius:16px;border:1px solid #1e293b;">
-            <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#60a5fa;font-weight:700;margin-bottom:6px;">
-              CIVIC VOICE • BENGALURU
-            </div>
-            <h2 style="margin:0 0 10px;font-size:20px;color:#ffffff;">Email Verification Code</h2>
-            <p style="color:#cbd5e1;margin:0 0 18px;font-size:14px;line-height:1.5;">
-              Use the 6-digit verification code below for <strong>${params.purpose.replaceAll("_", " ")}</strong>:
-            </p>
-            <div style="font-size:34px;letter-spacing:8px;font-weight:800;color:#60a5fa;padding:16px 22px;background:#1e293b;border-radius:12px;display:inline-block;border:1px solid #334155;">
-              ${params.code}
-            </div>
-            <p style="color:#94a3b8;margin-top:18px;font-size:13px;line-height:1.5;">
-              This code expires in <strong>${expiryMinutes} minutes</strong> and allows up to 5 attempts.
-              Never share this code with anyone.
-            </p>
-          </div>
-        `,
+        html: buildOtpHtml(params.code, params.purpose, expiryMinutes),
       }),
     });
 
@@ -217,7 +277,7 @@ export async function deliverOtp(params: {
   throw new ProviderNotConfiguredError(
     `No ${params.channel} OTP provider is configured and Local Development OTP Mode is disabled. Configure ${
       params.channel === "EMAIL"
-        ? "RESEND_API_KEY"
+        ? "SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY"
         : "MSG91_AUTH_KEY/MSG91_TEMPLATE_ID or TWILIO_ACCOUNT_SID/AUTH_TOKEN/PHONE_NUMBER"
     }.`
   );
@@ -229,6 +289,20 @@ export async function sendTransactionalEmail(params: {
   html: string;
 }): Promise<MessageDeliveryResult> {
   const env = getEnv();
+
+  if (env.smtpConfigured) {
+    try {
+      const info = await sendViaSmtp(params);
+      return { sent: true, provider: "SMTP", messageId: info.messageId };
+    } catch (err) {
+      return {
+        sent: false,
+        provider: "SMTP",
+        error: err instanceof Error ? err.message : "Unknown SMTP error",
+      };
+    }
+  }
+
   if (!env.resendConfigured) {
     return { sent: false, provider: "UNCONFIGURED" };
   }

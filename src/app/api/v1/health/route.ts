@@ -9,7 +9,13 @@ export async function GET() {
     return ok({
       status: "healthy",
       database: "connected",
-      otpMode: env.resendConfigured || env.twilioConfigured ? "provider" : env.devOtpMode ? "local_dev_mode" : "unconfigured",
+      otpMode:
+        env.smtpConfigured || env.resendConfigured || env.twilioConfigured
+          ? "provider"
+          : env.devOtpMode
+          ? "local_dev_mode"
+          : "unconfigured",
+      smtpConfigured: env.smtpConfigured,
       resendConfigured: env.resendConfigured,
       twilioConfigured: env.twilioConfigured,
       timestamp: new Date().toISOString(),

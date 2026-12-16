@@ -91,7 +91,8 @@ Never commit `.env` or real secrets to GitHub. Configure these in **Vercel Proje
 | `NEXT_PUBLIC_DEFAULT_CITY` | Recommended | Default city slug (`bengaluru`) |
 | `STORAGE_DRIVER` | Recommended | Use `vercel-blob` on Vercel (`local` is for local dev only) |
 | `BLOB_READ_WRITE_TOKEN` | **Yes (for uploads)** | Automatically added when you attach a Vercel Blob store |
-| `RESEND_API_KEY` | Optional | Resend API key for real Email OTP delivery |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | Optional | Universal SMTP (e.g., Gmail App Password) for sending Email OTP & alerts to any address |
+| `RESEND_API_KEY` | Optional | Resend API key for Email OTP delivery |
 | `EMAIL_FROM` | Optional | Verified sender address for Resend emails |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_PHONE_NUMBER` | Optional | Twilio credentials for SMS OTP & SMS alerts |
 | `MSG91_AUTH_KEY` / `MSG91_TEMPLATE_ID` / `MSG91_SENDER_ID` | Optional | MSG91 credentials for India DLT-compliant SMS OTP |

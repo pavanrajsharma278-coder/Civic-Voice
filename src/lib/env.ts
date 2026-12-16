@@ -4,6 +4,11 @@ export function getEnv() {
   const devOtpMode = !isProd && process.env.AUTH_DEV_OTP_MODE === "true";
 
   const resendConfigured = Boolean(process.env.RESEND_API_KEY?.trim());
+  const smtpConfigured = Boolean(
+    process.env.SMTP_HOST?.trim() &&
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim()
+  );
   const twilioConfigured = Boolean(
     process.env.TWILIO_ACCOUNT_SID?.trim() &&
       process.env.TWILIO_AUTH_TOKEN?.trim() &&
@@ -38,6 +43,11 @@ export function getEnv() {
     devOtpMode,
     resendConfigured,
     resendApiKey: process.env.RESEND_API_KEY?.trim() ?? "",
+    smtpConfigured,
+    smtpHost: process.env.SMTP_HOST?.trim() ?? "",
+    smtpPort: Number(process.env.SMTP_PORT ?? "465"),
+    smtpUser: process.env.SMTP_USER?.trim() ?? "",
+    smtpPass: process.env.SMTP_PASS?.trim() ?? "",
     emailFrom: process.env.EMAIL_FROM ?? "Civic Voice <no-reply@civicvoice.local>",
     twilioConfigured,
     twilioSid: process.env.TWILIO_ACCOUNT_SID?.trim() ?? "",

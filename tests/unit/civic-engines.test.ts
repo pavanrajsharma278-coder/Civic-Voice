@@ -57,8 +57,10 @@ describe("Civic Voice Core Security & Domain Engines", () => {
   it("refuses to fake OTP delivery when providers and dev mode are disabled", async () => {
     const prevMode = process.env.AUTH_DEV_OTP_MODE;
     const prevResend = process.env.RESEND_API_KEY;
+    const prevSmtpHost = process.env.SMTP_HOST;
     process.env.AUTH_DEV_OTP_MODE = "false";
     process.env.RESEND_API_KEY = "";
+    process.env.SMTP_HOST = "";
 
     await expect(
       deliverOtp({
@@ -71,6 +73,7 @@ describe("Civic Voice Core Security & Domain Engines", () => {
 
     process.env.AUTH_DEV_OTP_MODE = prevMode;
     process.env.RESEND_API_KEY = prevResend;
+    process.env.SMTP_HOST = prevSmtpHost;
   });
 
   it("computes accurate Bengaluru Haversine distance and marker colors", () => {
