@@ -40,6 +40,12 @@ export async function POST(req: NextRequest) {
       });
       if (!user) return fail("No account found for this identifier. Please register first.", 404);
       if (!user.isActive) return fail("This account is currently deactivated.", 403);
+      if (parsed.channel === "EMAIL" && !user.emailVerifiedAt) {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { emailVerifiedAt: new Date() },
+        });
+      }
       userId = user.id;
     } else {
       const parsed = loginPasswordSchema.parse(body);

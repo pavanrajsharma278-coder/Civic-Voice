@@ -34,7 +34,8 @@ function checkMemoryFallback(
 }
 
 /**
- * Persistent PostgreSQL-backed rate limiter so limits hold across serverless instances.
+ * Atomic PostgreSQL-backed rate limiter (row-locked via INSERT ... ON CONFLICT DO UPDATE)
+ * so concurrent serverless requests cannot race past limits or cooldown locks.
  */
 export async function checkRateLimit(
   key: string,
@@ -45,40 +46,43 @@ export async function checkRateLimit(
   const nextReset = new Date(now.getTime() + windowMs);
 
   try {
-    return await prisma.$transaction(async (tx) => {
-      const existing = await tx.rateLimitBucket.findUnique({ where: { key } });
+    const rows = await prisma.$queryRaw<Array<{ count: number; resetAt: Date }>>`
+      INSERT INTO "RateLimitBucket" ("key", "count", "resetAt", "updatedAt")
+      VALUES (${key}, 1, ${nextReset}, ${now})
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = CASE
+          WHEN "RateLimitBucket"."resetAt" <= ${now} THEN 1
+          ELSE "RateLimitBucket"."count" + 1
+        END,
+        "resetAt" = CASE
+          WHEN "RateLimitBucket"."resetAt" <= ${now} THEN ${nextReset}
+          ELSE "RateLimitBucket"."resetAt"
+        END,
+        "updatedAt" = ${now}
+      RETURNING "count", "resetAt"
+    `;
 
-      if (!existing || existing.resetAt <= now) {
-        await tx.rateLimitBucket.upsert({
-          where: { key },
-          update: { count: 1, resetAt: nextReset },
-          create: { key, count: 1, resetAt: nextReset },
-        });
-        return { allowed: true, remaining: Math.max(0, limit - 1), retryAfterSeconds: 0 };
-      }
+    const row = rows[0];
+    if (!row) {
+      return { allowed: true, remaining: Math.max(0, limit - 1), retryAfterSeconds: 0 };
+    }
 
-      if (existing.count >= limit) {
-        return {
-          allowed: false,
-          remaining: 0,
-          retryAfterSeconds: Math.max(
-            1,
-            Math.ceil((existing.resetAt.getTime() - now.getTime()) / 1000)
-          ),
-        };
-      }
-
-      const updated = await tx.rateLimitBucket.update({
-        where: { key },
-        data: { count: { increment: 1 } },
-      });
-
+    if (row.count > limit) {
       return {
-        allowed: true,
-        remaining: Math.max(0, limit - updated.count),
-        retryAfterSeconds: 0,
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil((new Date(row.resetAt).getTime() - now.getTime()) / 1000)
+        ),
       };
-    });
+    }
+
+    return {
+      allowed: true,
+      remaining: Math.max(0, limit - row.count),
+      retryAfterSeconds: 0,
+    };
   } catch (err) {
     console.warn("[RateLimit DB fallback]", err instanceof Error ? err.message : err);
     return checkMemoryFallback(key, limit, windowMs);

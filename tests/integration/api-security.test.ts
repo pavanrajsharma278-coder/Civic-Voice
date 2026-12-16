@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import { findSimilarComplaints } from "@/server/services/matching";
 import { getPublicAnalytics } from "@/server/services/analytics";
 import { transitionComplaintStatus, LifecycleTransitionError } from "@/server/services/lifecycle";
 
 describe("Civic Voice Database & Authorization Integration", () => {
+  beforeAll(async () => {
+    await prisma.$queryRaw`SELECT 1`;
+  });
   it("contains all 17 categories and 10 Bengaluru seeded wards", async () => {
     const [categories, wards, complaints] = await Promise.all([
       prisma.category.count(),

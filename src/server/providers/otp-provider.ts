@@ -2,8 +2,9 @@ import { getEnv } from "@/lib/env";
 
 export type OtpDeliveryResult = {
   delivered: boolean;
-  provider: "RESEND" | "TWILIO" | "MSG91" | "LOCAL_DEV_MODE";
+  provider: "RESEND" | "TWILIO" | "MSG91" | "LOCAL_DEV_MODE" | "MOCK";
   devCode?: string;
+  messageId?: string;
   notice: string;
 };
 
@@ -21,13 +22,58 @@ export class ProviderNotConfiguredError extends Error {
   }
 }
 
+export class EmailDeliveryError extends Error {
+  status: number;
+  provider: string;
+  constructor(message: string, status = 502, provider = "RESEND") {
+    super(message);
+    this.name = "EmailDeliveryError";
+    this.status = status;
+    this.provider = provider;
+  }
+}
+
+export type OtpEmailAdapter = (params: {
+  to: string;
+  code: string;
+  purpose: string;
+  expiryMinutes: number;
+}) => Promise<{ messageId?: string }>;
+
+function parseProviderErrorMessage(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as { message?: string; error?: string };
+    return parsed.message || parsed.error || raw;
+  } catch {
+    return raw;
+  }
+}
+
 export async function deliverOtp(params: {
   channel: "EMAIL" | "SMS";
   identifier: string;
   code: string;
   purpose: string;
+  expiryMinutes?: number;
+  emailAdapter?: OtpEmailAdapter;
 }): Promise<OtpDeliveryResult> {
   const env = getEnv();
+  const expiryMinutes = params.expiryMinutes ?? 5;
+
+  if (params.channel === "EMAIL" && params.emailAdapter) {
+    const res = await params.emailAdapter({
+      to: params.identifier,
+      code: params.code,
+      purpose: params.purpose,
+      expiryMinutes,
+    });
+    return {
+      delivered: true,
+      provider: "MOCK",
+      messageId: res.messageId,
+      notice: "Verification code dispatched via test email adapter.",
+    };
+  }
 
   if (params.channel === "EMAIL" && env.resendConfigured) {
     const res = await fetch("https://api.resend.com/emails", {
@@ -39,13 +85,23 @@ export async function deliverOtp(params: {
       body: JSON.stringify({
         from: env.emailFrom,
         to: [params.identifier],
-        subject: `Civic Voice Verification Code (${params.purpose})`,
+        subject: `Civic Voice OTP Code: ${params.code} (Expires in ${expiryMinutes} min)`,
         html: `
-          <div style="font-family:Inter,Arial,sans-serif;padding:24px;background:#0f172a;color:#f8fafc;border-radius:12px;">
-            <h2 style="margin:0 0 8px;">Civic Voice Security Verification</h2>
-            <p style="color:#94a3b8;margin:0 0 16px;">Your one-time verification code for <strong>${params.purpose}</strong> is:</p>
-            <div style="font-size:32px;letter-spacing:6px;font-weight:700;color:#60a5fa;padding:14px 20px;background:#1e293b;border-radius:8px;display:inline-block;">${params.code}</div>
-            <p style="color:#94a3b8;margin-top:16px;font-size:13px;">Expires in 10 minutes. Never share this code with anyone.</p>
+          <div style="max-width:520px;margin:0 auto;font-family:Inter,Arial,sans-serif;padding:24px;background:#0f172a;color:#f8fafc;border-radius:16px;border:1px solid #1e293b;">
+            <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#60a5fa;font-weight:700;margin-bottom:6px;">
+              CIVIC VOICE • BENGALURU
+            </div>
+            <h2 style="margin:0 0 10px;font-size:20px;color:#ffffff;">Email Verification Code</h2>
+            <p style="color:#cbd5e1;margin:0 0 18px;font-size:14px;line-height:1.5;">
+              Use the 6-digit verification code below for <strong>${params.purpose.replaceAll("_", " ")}</strong>:
+            </p>
+            <div style="font-size:34px;letter-spacing:8px;font-weight:800;color:#60a5fa;padding:16px 22px;background:#1e293b;border-radius:12px;display:inline-block;border:1px solid #334155;">
+              ${params.code}
+            </div>
+            <p style="color:#94a3b8;margin-top:18px;font-size:13px;line-height:1.5;">
+              This code expires in <strong>${expiryMinutes} minutes</strong> and allows up to 5 attempts.
+              Never share this code with anyone.
+            </p>
           </div>
         `,
       }),
@@ -53,13 +109,22 @@ export async function deliverOtp(params: {
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`Resend email delivery failed (${res.status}): ${errText}`);
+      const readable = parseProviderErrorMessage(errText);
+      const httpStatus = res.status === 429 ? 429 : res.status >= 400 && res.status < 500 ? 400 : 502;
+      throw new EmailDeliveryError(
+        `Email delivery rejected by Resend (${res.status}): ${readable}`,
+        httpStatus,
+        "RESEND"
+      );
     }
+
+    const json = (await res.json().catch(() => null)) as { id?: string } | null;
 
     return {
       delivered: true,
       provider: "RESEND",
-      notice: "Verification code sent to your email address via Resend.",
+      messageId: json?.id,
+      notice: `Verification code sent to ${params.identifier} via Resend. Valid for ${expiryMinutes} minutes.`,
     };
   }
 
@@ -88,7 +153,11 @@ export async function deliverOtp(params: {
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`MSG91 SMS delivery failed (${res.status}): ${errText}`);
+      throw new EmailDeliveryError(
+        `SMS delivery failed (${res.status}): ${parseProviderErrorMessage(errText)}`,
+        502,
+        "MSG91"
+      );
     }
 
     return {
@@ -103,7 +172,7 @@ export async function deliverOtp(params: {
     const body = new URLSearchParams({
       To: params.identifier,
       From: env.twilioPhone,
-      Body: `Civic Voice (${params.purpose}) OTP: ${params.code}. Valid for 10 minutes. Do not share.`,
+      Body: `Civic Voice (${params.purpose}) OTP: ${params.code}. Valid for ${expiryMinutes} minutes. Do not share.`,
     });
     const authHeader = Buffer.from(`${env.twilioSid}:${env.twilioToken}`).toString("base64");
 
@@ -118,7 +187,11 @@ export async function deliverOtp(params: {
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`Twilio SMS delivery failed (${res.status}): ${errText}`);
+      throw new EmailDeliveryError(
+        `SMS delivery failed (${res.status}): ${parseProviderErrorMessage(errText)}`,
+        502,
+        "TWILIO"
+      );
     }
 
     return {
@@ -137,7 +210,7 @@ export async function deliverOtp(params: {
       provider: "LOCAL_DEV_MODE",
       devCode: params.code,
       notice:
-        "LOCAL DEVELOPMENT OTP MODE: No external SMS or email provider is configured. Use the development OTP shown below.",
+        "LOCAL DEVELOPMENT OTP MODE: No external email provider is configured. Use the development OTP shown below.",
     };
   }
 
@@ -174,7 +247,11 @@ export async function sendTransactionalEmail(params: {
       }),
     });
     if (!res.ok) {
-      return { sent: false, provider: "RESEND", error: await res.text() };
+      return {
+        sent: false,
+        provider: "RESEND",
+        error: parseProviderErrorMessage(await res.text()),
+      };
     }
     const json = (await res.json().catch(() => null)) as { id?: string } | null;
     return { sent: true, provider: "RESEND", messageId: json?.id };
@@ -210,7 +287,11 @@ export async function sendTransactionalSms(params: {
         body: payload.toString(),
       });
       if (!res.ok) {
-        return { sent: false, provider: "TWILIO", error: await res.text() };
+        return {
+          sent: false,
+          provider: "TWILIO",
+          error: parseProviderErrorMessage(await res.text()),
+        };
       }
       const json = (await res.json().catch(() => null)) as { sid?: string } | null;
       return { sent: true, provider: "TWILIO", messageId: json?.sid };

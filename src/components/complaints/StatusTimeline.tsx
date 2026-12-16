@@ -24,10 +24,45 @@ export function StatusTimeline({
   history: HistoryEntry[];
 }) {
   const currentStage = LIFECYCLE_STAGES.find((s) => s.key === currentStatus);
-  const currentOrder = currentStage?.order ?? 1;
+  const currentOrder =
+    currentStatus === "INFO_REQUESTED"
+      ? 7
+      : currentStatus === "REJECTED"
+      ? 11
+      : currentStage?.order ?? 1;
+  const specialEntry =
+    currentStatus === "INFO_REQUESTED" || currentStatus === "REJECTED"
+      ? [...history].reverse().find((h) => h.toStatus === currentStatus)
+      : undefined;
 
   return (
     <div className="space-y-3" data-testid="complaint-status-timeline">
+      {specialEntry && (
+        <div
+          className={cn(
+            "rounded-2xl p-4 border text-xs space-y-1",
+            currentStatus === "REJECTED"
+              ? "bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-200"
+              : "bg-amber-500/12 border-amber-500/35 text-amber-900 dark:text-amber-200"
+          )}
+        >
+          <div className="font-bold uppercase tracking-wider">
+            {currentStatus === "REJECTED"
+              ? "Complaint Rejected with Reason"
+              : "Additional Information Requested by Department"}
+          </div>
+          {specialEntry.note && <p>{specialEntry.note}</p>}
+          <div className="text-[11px] opacity-80">
+            {new Date(specialEntry.createdAt).toLocaleString("en-IN", {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}
+            {specialEntry.changedBy?.displayName
+              ? ` • ${specialEntry.changedBy.displayName}`
+              : ""}
+          </div>
+        </div>
+      )}
       {LIFECYCLE_STAGES.map((stage, idx) => {
         const historyEntries = history.filter((h) => h.toStatus === stage.key);
         const latest = historyEntries[historyEntries.length - 1];

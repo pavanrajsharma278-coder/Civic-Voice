@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Briefcase, CheckCircle2, ClipboardList, Flame, ShieldCheck, Upload } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
-import { CviBadge, SlaCountdownBadge, StatusPill } from "@/components/ui/CivicBadges";
+import { CviBadge, DemoBadge, SlaCountdownBadge, StatusPill } from "@/components/ui/CivicBadges";
 import { cn } from "@/lib/utils";
 
 type OfficerComplaint = {
@@ -14,10 +14,11 @@ type OfficerComplaint = {
   areaName: string;
   status: string;
   isOverdue: boolean;
+  isDemo?: boolean;
   voiceIndexScore: number;
   escalationLevel: string;
   resolutionDueAt: string | null;
-  category: { name: string };
+  category: { name: string; slug?: string };
   ward: { name: string; wardNumber: number } | null;
   department: { name: string; code: string } | null;
   assignedOfficer: { id: string; user: { displayName: string } } | null;
@@ -27,6 +28,11 @@ type OfficerComplaint = {
 export default function OfficerPortalPage() {
   const { user, authLoading, pushToast } = useApp();
   const [filter, setFilter] = useState("ALL");
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [areaFilter, setAreaFilter] = useState("ALL");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [categories, setCategories] = useState<Array<{ slug: string; name: string }>>([]);
+  const [areas, setAreas] = useState<string[]>([]);
   const [complaints, setComplaints] = useState<OfficerComplaint[]>([]);
   const [stats, setStats] = useState({
     total: 0,
@@ -46,15 +52,22 @@ export default function OfficerPortalPage() {
   const [uploadedMediaIds, setUploadedMediaIds] = useState<string[]>([]);
 
   const loadQueue = useCallback(async () => {
-    const res = await fetch(`/api/v1/officer/queue?filter=${filter}`, { cache: "no-store" });
+    const params = new URLSearchParams({ filter });
+    if (categoryFilter !== "ALL") params.set("category", categoryFilter);
+    if (areaFilter !== "ALL") params.set("area", areaFilter);
+    if (statusFilter !== "ALL") params.set("status", statusFilter);
+
+    const res = await fetch(`/api/v1/officer/queue?${params.toString()}`, { cache: "no-store" });
     if (res.ok) {
       const json = await res.json();
       setComplaints(json.data.complaints ?? []);
       setStats(json.data.stats);
       setContractors(json.data.contractors ?? []);
       setOfficers(json.data.officers ?? []);
+      setCategories(json.data.categories ?? []);
+      setAreas(json.data.areas ?? []);
     }
-  }, [filter]);
+  }, [filter, categoryFilter, areaFilter, statusFilter]);
 
   useEffect(() => {
     if (user && ["OFFICER", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"].includes(user.role)) {
@@ -124,8 +137,9 @@ export default function OfficerPortalPage() {
           <span className="text-xs font-mono uppercase tracking-wider text-civic-600 font-semibold flex items-center gap-1.5">
             <Briefcase className="w-3.5 h-3.5" /> Jurisdiction-Scoped Command Center
           </span>
-          <h1 className="font-display font-bold text-3xl text-slate-900 dark:text-white mt-1">
+          <h1 className="font-display font-bold text-3xl text-slate-900 dark:text-white mt-1 flex items-center gap-2 flex-wrap">
             Officer Grievance Operations
+            {user?.isDemo && <DemoBadge isDemo />}
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
             {user?.officerProfile?.designation ?? user?.role} • Acknowledge, inspect, assign
@@ -149,7 +163,7 @@ export default function OfficerPortalPage() {
         ))}
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 items-center">
         {[
           { key: "ALL", label: "All Jurisdiction" },
           { key: "NEW", label: "New / Unacknowledged" },
@@ -170,6 +184,60 @@ export default function OfficerPortalPage() {
             {f.label}
           </button>
         ))}
+
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl glass-panel text-xs font-semibold"
+          aria-label="Filter by category"
+        >
+          <option value="ALL">All Categories</option>
+          {categories.map((cat) => (
+            <option key={cat.slug} value={cat.slug}>
+              {cat.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={areaFilter}
+          onChange={(e) => setAreaFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl glass-panel text-xs font-semibold"
+          aria-label="Filter by location"
+        >
+          <option value="ALL">All Locations</option>
+          {areas.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl glass-panel text-xs font-semibold"
+          aria-label="Filter by status"
+        >
+          <option value="ALL">All Statuses</option>
+          {[
+            "ROUTING_INITIATED",
+            "DEPARTMENT_DELIVERY_CONFIRMED",
+            "DEPARTMENT_ACKNOWLEDGED",
+            "OFFICER_ASSIGNED",
+            "INVESTIGATION_STARTED",
+            "ACTION_INITIATED",
+            "INFO_REQUESTED",
+            "RESOLUTION_SUBMITTED",
+            "CITIZEN_VERIFICATION",
+            "CLOSED",
+            "REJECTED",
+          ].map((st) => (
+            <option key={st} value={st}>
+              {st.replaceAll("_", " ")}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -184,7 +252,10 @@ export default function OfficerPortalPage() {
               onClick={() => setActiveComplaint(c)}
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="font-mono text-xs font-bold text-civic-600">{c.complaintCode}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-civic-600">{c.complaintCode}</span>
+                  <DemoBadge isDemo={c.isDemo} />
+                </div>
                 <StatusPill status={c.status} isOverdue={c.isOverdue} />
               </div>
               <div className="font-display font-bold text-sm">{c.title}</div>
@@ -305,6 +376,18 @@ export default function OfficerPortalPage() {
                   className="py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 inline-flex items-center justify-center gap-1"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" /> Request Citizen Verify
+                </button>
+                <button
+                  onClick={() => triggerTransition("INFO_REQUESTED")}
+                  className="py-2 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-semibold hover:bg-amber-500/25"
+                >
+                  Request Additional Info
+                </button>
+                <button
+                  onClick={() => triggerTransition("REJECTED")}
+                  className="py-2 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-500/25"
+                >
+                  Reject with Reason
                 </button>
               </div>
             </div>

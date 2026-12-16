@@ -7,15 +7,22 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
+  Camera,
   CheckCircle2,
   Crosshair,
+  Download,
+  ExternalLink,
   Layers,
   MapPin,
+  RefreshCw,
   Search,
   ThumbsUp,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { BENGALURU_AREAS, BENGALURU_CENTER, COMPLAINT_CATEGORIES } from "@/lib/constants";
+import { getOfficialChannelForDepartment } from "@/lib/bengaluru-channels";
+import { downloadComplaintPdf } from "@/lib/pdf-export";
 import { PinPickerCanvas } from "@/components/map/DynamicMaps";
 import { CategoryIcon } from "@/components/ui/CivicBadges";
 import { useApp } from "@/components/providers/AppProviders";
@@ -57,8 +64,25 @@ export default function SubmitComplaintPage() {
   >([]);
   const [uploadPrivate, setUploadPrivate] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadFilename, setUploadFilename] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [acceptPrivacyPolicy, setAcceptPrivacyPolicy] = useState(false);
+  const [submittedResult, setSubmittedResult] = useState<{
+    id: string;
+    complaintCode: string;
+    title: string;
+    description: string;
+    categoryName: string;
+    departmentName: string;
+    departmentCode: string;
+    areaName: string;
+    landmark: string;
+    latitude: number;
+    longitude: number;
+    status: string;
+    createdAt: string;
+  } | null>(null);
 
   const activeCategory =
     COMPLAINT_CATEGORIES.find((c) => c.slug === categorySlug) ?? COMPLAINT_CATEGORIES[0];
@@ -121,43 +145,109 @@ export default function SubmitComplaintPage() {
     }
   };
 
+  const uploadSingleFile = (file: File): Promise<{
+    id: string;
+    url: string;
+    originalFilename: string;
+    mimeType: string;
+    isPrivate: boolean;
+  } | null> => {
+    return new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      const fd = new FormData();
+      fd.append("file", file);
+      if (uploadPrivate) fd.append("isPrivate", "true");
+
+      setUploadFilename(file.name);
+      setUploadProgress(5);
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          setUploadProgress(Math.min(95, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        setUploadProgress(100);
+        try {
+          const json = JSON.parse(xhr.responseText);
+          if (xhr.status >= 200 && xhr.status < 300 && json?.data?.media) {
+            resolve({
+              id: json.data.media.id,
+              url: json.data.url,
+              originalFilename: json.data.media.originalFilename,
+              mimeType: json.data.media.mimeType,
+              isPrivate: Boolean(json.data.media.isPrivate),
+            });
+            return;
+          }
+          pushToast(
+            json?.error ??
+              (xhr.status === 413
+                ? `${file.name} exceeds the maximum upload size (4 MB on cloud hosting).`
+                : `Upload failed for ${file.name}`),
+            "error"
+          );
+        } catch {
+          pushToast(
+            xhr.status === 413
+              ? `${file.name} exceeds the maximum upload size.`
+              : `Upload failed for ${file.name}`,
+            "error"
+          );
+        }
+        resolve(null);
+      };
+
+      xhr.onerror = () => {
+        pushToast(`Network error uploading ${file.name}.`, "error");
+        resolve(null);
+      };
+
+      xhr.open("POST", "/api/v1/media/upload");
+      xhr.send(fd);
+    });
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setUploading(true);
     try {
       for (const file of Array.from(files)) {
-        const fd = new FormData();
-        fd.append("file", file);
-        if (uploadPrivate) fd.append("isPrivate", "true");
-        const res = await fetch("/api/v1/media/upload", {
-          method: "POST",
-          body: fd,
-        });
-        const json = await res.json().catch(() => null);
-        if (!res.ok || !json) {
-          pushToast(
-            json?.error ??
-              (res.status === 413
-                ? `${file.name} exceeds the maximum upload size.`
-                : `Upload failed for ${file.name}`),
-            "error"
-          );
-        } else {
-          setUploadedMedia((prev) => [
-            ...prev,
-            {
-              id: json.data.media.id,
-              url: json.data.url,
-              originalFilename: json.data.media.originalFilename,
-              mimeType: json.data.media.mimeType,
-              isPrivate: Boolean(json.data.media.isPrivate),
-            },
-          ]);
+        const uploaded = await uploadSingleFile(file);
+        if (uploaded) {
+          setUploadedMedia((prev) => [...prev, uploaded]);
         }
       }
     } finally {
       setUploading(false);
+      setUploadProgress(0);
+      setUploadFilename("");
+      e.target.value = "";
+    }
+  };
+
+  const handleRemoveMedia = (id: string) => {
+    setUploadedMedia((prev) => prev.filter((m) => m.id !== id));
+    pushToast("Removed selected file.", "info");
+  };
+
+  const handleReplaceMedia = async (oldId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const uploaded = await uploadSingleFile(file);
+      if (uploaded) {
+        setUploadedMedia((prev) => prev.map((m) => (m.id === oldId ? uploaded : m)));
+        pushToast(`Replaced with ${uploaded.originalFilename}.`, "success");
+      }
+    } finally {
+      setUploading(false);
+      setUploadProgress(0);
+      setUploadFilename("");
+      e.target.value = "";
     }
   };
 
@@ -194,11 +284,26 @@ export default function SubmitComplaintPage() {
         pushToast(json.error ?? "Submission failed.", "error");
         return;
       }
+      const saved = json.data.complaint;
       pushToast(
-        `Complaint ${json.data.complaint.complaintCode} submitted & routed!`,
+        `Complaint ${saved.complaintCode} submitted & routed!`,
         "success"
       );
-      router.push(`/complaints/${json.data.complaint.id}`);
+      setSubmittedResult({
+        id: saved.id,
+        complaintCode: saved.complaintCode,
+        title: saved.title,
+        description: saved.description,
+        categoryName: saved.category?.name ?? activeCategory.name,
+        departmentName: saved.department?.name ?? activeCategory.defaultDepartmentCode,
+        departmentCode: saved.department?.code ?? activeCategory.defaultDepartmentCode,
+        areaName: saved.areaName,
+        landmark: saved.landmark ?? "",
+        latitude: saved.latitude,
+        longitude: saved.longitude,
+        status: saved.status,
+        createdAt: saved.createdAt,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -267,7 +372,7 @@ export default function SubmitComplaintPage() {
       </div>
 
       <AnimatePresence mode="wait">
-        {step === 1 && (
+        {!submittedResult && step === 1 && (
           <motion.div
             key="step1"
             initial={{ opacity: 0, x: 14 }}
@@ -362,7 +467,7 @@ export default function SubmitComplaintPage() {
           </motion.div>
         )}
 
-        {step === 2 && (
+        {!submittedResult && step === 2 && (
           <motion.div
             key="step2"
             initial={{ opacity: 0, x: 14 }}
@@ -483,7 +588,7 @@ export default function SubmitComplaintPage() {
           </motion.div>
         )}
 
-        {step === 3 && (
+        {!submittedResult && step === 3 && (
           <motion.div
             key="step3"
             initial={{ opacity: 0, x: 14 }}
@@ -571,7 +676,7 @@ export default function SubmitComplaintPage() {
           </motion.div>
         )}
 
-        {step === 4 && (
+        {!submittedResult && step === 4 && (
           <motion.div
             key="step4"
             initial={{ opacity: 0, x: 14 }}
@@ -581,11 +686,11 @@ export default function SubmitComplaintPage() {
           >
             <div className="space-y-2">
               <h2 className="font-display font-bold text-lg">
-                Upload Evidence & Confirm Submission
+                Upload Evidence &amp; Review Submission
               </h2>
               <p className="text-xs text-slate-500">
-                Supported formats: JPEG, PNG, WebP (up to 10 MB) or MP4, WebM video (up to 25 MB).
-                Files are verified server-side by magic-byte signature.
+                Supported formats: JPG, JPEG, PNG, WebP or MP4, WebM video (up to 4 MB per upload).
+                Files are verified server-side by magic-byte signature and saved persistently.
               </p>
             </div>
 
@@ -596,57 +701,122 @@ export default function SubmitComplaintPage() {
                 onChange={(e) => setUploadPrivate(e.target.checked)}
               />
               <span>
-                Mark uploaded files as <strong>Private Personal Evidence</strong> (encrypted &amp; restricted to you and assigned officials)
+                Mark uploaded files as <strong>Private Personal Evidence</strong> (AES-256 encrypted &amp; restricted to you and assigned officials)
               </span>
             </label>
 
-            <label className="block border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center cursor-pointer hover:border-civic-500 transition-colors">
-              <Upload className="w-7 h-7 text-civic-500 mx-auto mb-2" />
-              <div className="text-sm font-semibold">
-                {uploading ? "Validating & uploading file..." : "Click to attach photos or videos"}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-6 text-center cursor-pointer hover:border-civic-500 transition-colors flex flex-col items-center justify-center">
+                <Upload className="w-6 h-6 text-civic-500 mb-2" />
+                <div className="text-sm font-semibold">Upload Photos / Videos</div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  Select multiple from phone gallery or computer
+                </div>
+                <input
+                  type="file"
+                  multiple
+                  disabled={uploading}
+                  accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
+              </label>
+
+              <label className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-6 text-center cursor-pointer hover:border-civic-500 transition-colors flex flex-col items-center justify-center">
+                <Camera className="w-6 h-6 text-emerald-500 mb-2" />
+                <div className="text-sm font-semibold">Take Photo with Camera</div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  Open device camera on supported mobile browsers
+                </div>
+                <input
+                  type="file"
+                  disabled={uploading}
+                  accept="image/jpeg,image/png,image/webp"
+                  capture="environment"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {uploading && (
+              <div className="rounded-xl p-3 bg-civic-500/10 border border-civic-500/25 space-y-1.5 text-xs">
+                <div className="flex justify-between font-semibold">
+                  <span>Uploading {uploadFilename}...</span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-civic-600 transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
               </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Optional but strongly recommended for faster inspection
-              </div>
-              <input
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
+            )}
 
             {uploadedMedia.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {uploadedMedia.map((m) => (
                   <div
                     key={m.id}
-                    className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800"
+                    className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col"
                   >
                     {m.mimeType.startsWith("video/") ? (
-                      <video src={m.url} className="w-full h-28 object-cover" />
+                      <video src={m.url} controls className="w-full h-28 object-cover" />
                     ) : (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={m.url} alt={m.originalFilename} className="w-full h-28 object-cover" />
                     )}
-                    <div className="p-2 text-[11px] truncate font-medium">{m.originalFilename}</div>
+                    <div className="p-2 text-[11px] truncate font-medium">
+                      {m.isPrivate ? "🔒 " : ""}
+                      {m.originalFilename}
+                    </div>
+                    <div className="px-2 pb-2 flex items-center gap-1.5 text-[11px]">
+                      <label className="flex-1 py-1 px-2 rounded-lg border border-slate-300 dark:border-slate-700 text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1">
+                        <RefreshCw className="w-3 h-3" /> Replace
+                        <input
+                          type="file"
+                          disabled={uploading}
+                          accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+                          onChange={(ev) => handleReplaceMedia(m.id, ev)}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMedia(m.id)}
+                        className="py-1 px-2 rounded-lg border border-rose-500/40 text-rose-600 hover:bg-rose-500/10 inline-flex items-center justify-center gap-1"
+                        aria-label={`Remove ${m.originalFilename}`}
+                      >
+                        <Trash2 className="w-3 h-3" /> Remove
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
 
             <div className="rounded-2xl p-4 bg-slate-100/80 dark:bg-slate-900/70 space-y-2 text-xs">
-              <div className="font-bold text-slate-900 dark:text-white">Submission Summary</div>
+              <div className="font-bold text-slate-900 dark:text-white">Review Submission Details</div>
               <div>
                 <strong>Category:</strong> {activeCategory.name} ({subcategory})
               </div>
               <div>
+                <strong>Target Department:</strong> {activeCategory.defaultDepartmentCode} (
+                {getOfficialChannelForDepartment(activeCategory.defaultDepartmentCode).agencyName})
+              </div>
+              <div>
                 <strong>Title:</strong> {title}
+              </div>
+              <div>
+                <strong>Description:</strong> {description}
               </div>
               <div className="flex items-center gap-1">
                 <MapPin className="w-3.5 h-3.5 text-civic-500" />
                 <strong>Location:</strong> {areaName} ({lat}, {lng}) {landmark ? `• ${landmark}` : ""}
+              </div>
+              <div>
+                <strong>Submission Date/Time:</strong> {new Date().toLocaleString("en-IN")}
               </div>
               {linkedClusterId && (
                 <div className="text-civic-600 font-semibold">
@@ -692,6 +862,91 @@ export default function SubmitComplaintPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {submittedResult && (
+        <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5 border border-emerald-500/30">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-emerald-500 text-white flex items-center justify-center">
+              <CheckCircle2 className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="font-display font-bold text-2xl text-slate-900 dark:text-white">
+                Grievance Submitted Successfully
+              </h2>
+              <p className="text-xs text-slate-500">
+                Saved in Civic Voice database &amp; confirmation alert queued.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl p-4 bg-slate-100/80 dark:bg-slate-900/70 space-y-1.5 text-xs">
+            <div>
+              <strong>Unique Complaint ID:</strong>{" "}
+              <span className="font-mono font-bold text-civic-600">
+                {submittedResult.complaintCode}
+              </span>
+            </div>
+            <div>
+              <strong>Submitted On:</strong>{" "}
+              {new Date(submittedResult.createdAt).toLocaleString("en-IN")}
+            </div>
+            <div>
+              <strong>Assigned Department:</strong> {submittedResult.departmentName}
+            </div>
+            <div>
+              <strong>Location:</strong> {submittedResult.areaName} ({submittedResult.latitude},{" "}
+              {submittedResult.longitude})
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href={`/complaints/${submittedResult.id}`}
+              className="px-5 py-2.5 rounded-xl bg-civic-600 text-white text-sm font-semibold inline-flex items-center gap-1.5"
+            >
+              Track Complaint &amp; Audit Trail <ArrowRight className="w-4 h-4" />
+            </Link>
+            <button
+              type="button"
+              onClick={() =>
+                downloadComplaintPdf({
+                  complaintCode: submittedResult.complaintCode,
+                  title: submittedResult.title,
+                  description: submittedResult.description,
+                  categoryName: submittedResult.categoryName,
+                  departmentName: submittedResult.departmentName,
+                  officialPortal: getOfficialChannelForDepartment(
+                    submittedResult.departmentCode
+                  ).portalUrl,
+                  status: submittedResult.status,
+                  areaName: submittedResult.areaName,
+                  landmark: submittedResult.landmark,
+                  latitude: submittedResult.latitude,
+                  longitude: submittedResult.longitude,
+                  createdAt: submittedResult.createdAt,
+                })
+              }
+              className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-semibold inline-flex items-center gap-1.5"
+            >
+              <Download className="w-4 h-4" /> Download Official PDF
+            </button>
+            <a
+              href={getOfficialChannelForDepartment(submittedResult.departmentCode).portalUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="px-5 py-2.5 rounded-xl border border-civic-500/40 text-civic-600 text-sm font-semibold inline-flex items-center gap-1.5"
+            >
+              Open Official Govt Portal <ExternalLink className="w-4 h-4" />
+            </a>
+            <Link
+              href="/dashboard"
+              className="px-5 py-2.5 rounded-xl glass-panel text-sm font-semibold"
+            >
+              Go to Citizen Dashboard
+            </Link>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

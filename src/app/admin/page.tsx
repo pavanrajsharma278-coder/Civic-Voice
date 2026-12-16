@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
+import { DemoBadge, StatusPill } from "@/components/ui/CivicBadges";
 import { cn } from "@/lib/utils";
 
 type AdminOverview = {
@@ -15,6 +16,53 @@ type AdminOverview = {
     isActive: boolean;
     isDemo: boolean;
   }>;
+  departments: Array<{
+    id: string;
+    code: string;
+    name: string;
+    officialEmail: string | null;
+    officialPhone: string | null;
+    webhookUrl: string | null;
+    verificationStatus: string;
+    isDemo: boolean;
+  }>;
+  categories: Array<{
+    id: string;
+    slug: string;
+    name: string;
+    severityWeight: number;
+    defaultDepartmentCode: string;
+  }>;
+  complaints: Array<{
+    id: string;
+    complaintCode: string;
+    title: string;
+    areaName: string;
+    status: string;
+    isOverdue: boolean;
+    isHidden: boolean;
+    isDemo: boolean;
+    departmentId: string | null;
+    category: { name: string };
+    department: { name: string; code: string } | null;
+  }>;
+  notificationLogs: Array<{
+    id: string;
+    channel: string;
+    deliveryStatus: string;
+    providerMessageId: string | null;
+    errorMessage: string | null;
+    title: string;
+    createdAt: string;
+  }>;
+  analyticsSummary: {
+    totalComplaints: number;
+    resolvedComplaints: number;
+    pendingComplaints: number;
+    overdueComplaints: number;
+    emailSentCount: number;
+    emailFailedCount: number;
+  };
   slaPolicies: Array<{
     id: string;
     categoryId: string;
@@ -64,12 +112,15 @@ type AdminOverview = {
 
 export default function AdminConsolePage() {
   const { user, authLoading, pushToast } = useApp();
-  const [tab, setTab] = useState<"sla" | "users" | "dispatch" | "moderation" | "audit">("sla");
+  const [tab, setTab] = useState<
+    "complaints" | "departments" | "sla" | "users" | "dispatch" | "notifications" | "moderation" | "audit"
+  >("complaints");
   const [data, setData] = useState<AdminOverview | null>(null);
   const [expandedPacketId, setExpandedPacketId] = useState<string | null>(null);
   const [refMap, setRefMap] = useState<Record<string, string>>({});
   const [portalMap, setPortalMap] = useState<Record<string, string>>({});
   const [ackNoteMap, setAckNoteMap] = useState<Record<string, string>>({});
+  const [deptEmailMap, setDeptEmailMap] = useState<Record<string, string>>({});
 
   const loadOverview = useCallback(async () => {
     const res = await fetch("/api/v1/admin/overview", { cache: "no-store" });
@@ -119,6 +170,52 @@ export default function AdminConsolePage() {
     if (res.ok) {
       pushToast("User role updated.", "success");
       loadOverview();
+    }
+  };
+
+  const toggleUserActive = async (userId: string, isActive: boolean) => {
+    const res = await fetch("/api/v1/admin/users", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, isActive }),
+    });
+    if (res.ok) {
+      pushToast(`User ${isActive ? "activated" : "suspended"}.`, "success");
+      loadOverview();
+    }
+  };
+
+  const updateComplaintAdmin = async (
+    complaintId: string,
+    patch: { departmentId?: string; isHidden?: boolean }
+  ) => {
+    const res = await fetch("/api/v1/admin/complaints", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ complaintId, ...patch }),
+    });
+    if (res.ok) {
+      pushToast("Complaint record updated.", "success");
+      loadOverview();
+    } else {
+      const j = await res.json().catch(() => null);
+      pushToast(j?.error ?? "Could not update complaint.", "error");
+    }
+  };
+
+  const saveDepartmentEmail = async (departmentId: string, currentEmail: string | null) => {
+    const officialEmail = (deptEmailMap[departmentId] ?? currentEmail ?? "").trim();
+    const res = await fetch("/api/v1/admin/departments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ departmentId, officialEmail }),
+    });
+    if (res.ok) {
+      pushToast("Department contact updated.", "success");
+      loadOverview();
+    } else {
+      const j = await res.json().catch(() => null);
+      pushToast(j?.error ?? "Failed to update department.", "error");
     }
   };
 
@@ -212,7 +309,7 @@ export default function AdminConsolePage() {
       <div className="max-w-lg mx-auto px-4 py-16 text-center glass-panel rounded-3xl mt-12 p-8 space-y-4">
         <ShieldCheck className="w-10 h-10 text-civic-600 mx-auto" />
         <h1 className="font-display font-bold text-2xl">Master Administration Console</h1>
-        <p className="text-sm text-slate-500">Restricted to Platform & Department Administrators.</p>
+        <p className="text-sm text-slate-500">Restricted to Platform &amp; Department Administrators.</p>
         <Link href="/login" className="inline-block px-5 py-2.5 rounded-xl bg-civic-600 text-white text-sm font-semibold">
           Sign In as Admin
         </Link>
@@ -227,11 +324,11 @@ export default function AdminConsolePage() {
           <span className="text-xs font-mono uppercase tracking-wider text-civic-600 font-semibold">
             Central Governance Control
           </span>
-          <h1 className="font-display font-bold text-3xl text-slate-900 dark:text-white mt-1">
+          <h1 className="font-display font-bold text-3xl text-slate-900 dark:text-white mt-1 flex items-center gap-2 flex-wrap">
             Master Administration Console
+            {user?.isDemo && <DemoBadge isDemo />}
           </h1>
         </div>
-
         <div className="flex flex-wrap gap-2">
           <button
             onClick={runCronSweep}
@@ -255,34 +352,55 @@ export default function AdminConsolePage() {
       </div>
 
       {data && (
-        <div className="glass-panel rounded-2xl p-4 flex flex-wrap gap-4 text-xs">
-          <span>
-            Resend Email:{" "}
-            <strong>{data.integrations.resendConfigured ? "Configured" : "Not Configured"}</strong>
-          </span>
-          <span>
-            Twilio SMS:{" "}
-            <strong>{data.integrations.twilioConfigured ? "Configured" : "Not Configured"}</strong>
-          </span>
-          <span>
-            MSG91 India SMS:{" "}
-            <strong>{data.integrations.msg91Configured ? "Configured" : "Not Configured"}</strong>
-          </span>
-          <span>
-            Local Dev OTP Mode:{" "}
-            <strong>{data.integrations.devOtpMode ? "Active (Non-Prod)" : "Off"}</strong>
-          </span>
-          <span>
-            Storage: <strong className="uppercase">{data.integrations.storageDriver}</strong>
-          </span>
-        </div>
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+            {[
+              { label: "Total Complaints", value: data.analyticsSummary.totalComplaints },
+              { label: "Pending", value: data.analyticsSummary.pendingComplaints },
+              { label: "Resolved", value: data.analyticsSummary.resolvedComplaints },
+              { label: "Overdue", value: data.analyticsSummary.overdueComplaints },
+              { label: "Emails Sent", value: data.analyticsSummary.emailSentCount },
+              { label: "Emails Failed", value: data.analyticsSummary.emailFailedCount },
+            ].map((k) => (
+              <div key={k.label} className="glass-panel rounded-2xl p-3.5">
+                <div className="text-xl font-display font-extrabold tabular-nums">{k.value}</div>
+                <div className="text-[11px] text-slate-500">{k.label}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="glass-panel rounded-2xl p-4 flex flex-wrap gap-4 text-xs">
+            <span>
+              Resend Email:{" "}
+              <strong>{data.integrations.resendConfigured ? "Configured" : "Not Configured"}</strong>
+            </span>
+            <span>
+              Twilio SMS:{" "}
+              <strong>{data.integrations.twilioConfigured ? "Configured" : "Not Configured"}</strong>
+            </span>
+            <span>
+              MSG91 India SMS:{" "}
+              <strong>{data.integrations.msg91Configured ? "Configured" : "Not Configured"}</strong>
+            </span>
+            <span>
+              Local Dev OTP Mode:{" "}
+              <strong>{data.integrations.devOtpMode ? "Active (Non-Prod)" : "Off"}</strong>
+            </span>
+            <span>
+              Storage: <strong className="uppercase">{data.integrations.storageDriver}</strong>
+            </span>
+          </div>
+        </>
       )}
 
       <div className="flex flex-wrap gap-2">
         {[
-          { key: "sla", label: "SLA Targets" },
+          { key: "complaints", label: "Complaints" },
+          { key: "departments", label: "Departments & Categories" },
           { key: "users", label: "Users & RBAC" },
-          { key: "dispatch", label: "Dispatch Outbox" },
+          { key: "dispatch", label: "Govt Dispatch Outbox" },
+          { key: "notifications", label: "Email / SMS Delivery" },
+          { key: "sla", label: "SLA Targets" },
           { key: "moderation", label: "Moderation Queue" },
           { key: "audit", label: "Audit Logs" },
         ].map((t) => (
@@ -300,6 +418,138 @@ export default function AdminConsolePage() {
           </button>
         ))}
       </div>
+
+      {data && tab === "complaints" && (
+        <div className="glass-panel rounded-3xl p-6 space-y-3 overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left border-b border-slate-200 dark:border-slate-800">
+                <th className="py-2">ID</th>
+                <th className="py-2">Issue &amp; Area</th>
+                <th className="py-2">Status</th>
+                <th className="py-2">Department</th>
+                <th className="py-2 text-right">Visibility</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
+              {data.complaints.map((c) => (
+                <tr key={c.id}>
+                  <td className="py-2.5 font-mono font-bold text-civic-600">
+                    <Link href={`/complaints/${c.id}`} className="hover:underline">
+                      {c.complaintCode}
+                    </Link>
+                    <div className="mt-0.5">
+                      <DemoBadge isDemo={c.isDemo} />
+                    </div>
+                  </td>
+                  <td className="py-2.5 max-w-xs">
+                    <div className="font-semibold truncate">{c.title}</div>
+                    <div className="text-slate-500">
+                      {c.category.name} • {c.areaName}
+                    </div>
+                  </td>
+                  <td className="py-2.5">
+                    <StatusPill status={c.status} isOverdue={c.isOverdue} />
+                  </td>
+                  <td className="py-2.5">
+                    <select
+                      value={c.departmentId ?? ""}
+                      onChange={(e) =>
+                        updateComplaintAdmin(c.id, { departmentId: e.target.value })
+                      }
+                      className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                    >
+                      <option value="" disabled>
+                        Select Dept
+                      </option>
+                      {data.departments.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.code} — {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => updateComplaintAdmin(c.id, { isHidden: !c.isHidden })}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                    >
+                      {c.isHidden ? "Unhide" : "Hide"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {data && tab === "departments" && (
+        <div className="space-y-6">
+          <div className="glass-panel rounded-3xl p-6 space-y-3">
+            <h2 className="font-display font-bold text-lg">Municipal Departments</h2>
+            <div className="space-y-3">
+              {data.departments.map((d) => (
+                <div
+                  key={d.id}
+                  className="p-3.5 rounded-2xl bg-slate-100/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <div className="font-bold flex items-center gap-2">
+                      {d.code} — {d.name}
+                      <DemoBadge isDemo={d.isDemo} />
+                    </div>
+                    <div className="text-slate-500">
+                      Verification: {d.verificationStatus}
+                      {d.webhookUrl ? ` • Webhook: ${d.webhookUrl}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={deptEmailMap[d.id] ?? d.officialEmail ?? ""}
+                      onChange={(e) =>
+                        setDeptEmailMap((m) => ({ ...m, [d.id]: e.target.value }))
+                      }
+                      placeholder="Official dispatch email"
+                      className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => saveDepartmentEmail(d.id, d.officialEmail)}
+                      className="px-3 py-1.5 rounded-xl bg-civic-600 text-white font-semibold"
+                    >
+                      Save Email
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="glass-panel rounded-3xl p-6 space-y-3">
+            <h2 className="font-display font-bold text-lg">Civic Categories ({data.categories.length})</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              {data.categories.map((cat) => (
+                <div
+                  key={cat.id}
+                  className="p-3 rounded-xl bg-slate-100/70 dark:bg-slate-900/60 flex items-center justify-between"
+                >
+                  <div>
+                    <div className="font-semibold">{cat.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      Default Dept: {cat.defaultDepartmentCode}
+                    </div>
+                  </div>
+                  <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-civic-500/10 text-civic-600">
+                    Severity {cat.severityWeight}/10
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {data && tab === "sla" && (
         <div className="glass-panel rounded-3xl p-6 space-y-3 overflow-x-auto">
@@ -354,13 +604,16 @@ export default function AdminConsolePage() {
                 <th className="py-2">Email</th>
                 <th className="py-2">Role</th>
                 <th className="py-2">Status</th>
+                <th className="py-2 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
               {data.users.map((u) => (
                 <tr key={u.id}>
-                  <td className="py-2.5 font-semibold">{u.fullName}</td>
-                  <td className="py-2.5 font-mono">{u.email ?? "Phone Only"}</td>
+                  <td className="py-2.5 font-semibold">
+                    {u.fullName} {u.isDemo && <DemoBadge isDemo />}
+                  </td>
+                  <td className="py-2.5 font-mono">{u.email ?? "Hidden / None"}</td>
                   <td className="py-2.5">
                     <select
                       value={u.role}
@@ -377,6 +630,15 @@ export default function AdminConsolePage() {
                     </select>
                   </td>
                   <td className="py-2.5">{u.isActive ? "Active" : "Suspended"}</td>
+                  <td className="py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => toggleUserActive(u.id, !u.isActive)}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                    >
+                      {u.isActive ? "Suspend" : "Activate"}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -391,7 +653,7 @@ export default function AdminConsolePage() {
               Official Bengaluru &amp; Karnataka Grievance Channel Governance
             </div>
             <p className="text-slate-700 dark:text-slate-300">
-              Automated API forwarding to <strong>BBMP Namma Bengaluru / Sahaaya 2.0</strong> (1533),{" "}
+              Automated API forwarding to <strong>BBMP Citizen Services / Sahaaya 2.0</strong> (1533),{" "}
               <strong>Karnataka Janaspandana / iPGRS</strong> (1902), <strong>BWSSB CMS</strong> (1916),
               or <strong>BESCOM</strong> (1912) requires formal institutional API credentials from the{" "}
               <strong>Karnataka Centre for e-Governance (CeG)</strong> or agency IT division. Until
@@ -508,6 +770,43 @@ export default function AdminConsolePage() {
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {data && tab === "notifications" && (
+        <div className="glass-panel rounded-3xl p-6 space-y-2 text-xs">
+          {data.notificationLogs.length === 0 ? (
+            <p className="text-slate-500">No external Email or SMS deliveries logged yet.</p>
+          ) : (
+            data.notificationLogs.map((n) => (
+              <div
+                key={n.id}
+                className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-100/70 dark:bg-slate-900/60"
+              >
+                <div>
+                  <span className="font-mono font-bold mr-2">[{n.channel}]</span>
+                  <span
+                    className={cn(
+                      "px-2 py-0.5 rounded font-mono font-bold text-[10px] mr-2",
+                      n.deliveryStatus === "SENT"
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                    )}
+                  >
+                    {n.deliveryStatus}
+                  </span>
+                  <strong>{n.title}</strong>
+                  {n.errorMessage && (
+                    <div className="text-rose-600 dark:text-rose-400 mt-0.5">{n.errorMessage}</div>
+                  )}
+                </div>
+                <div className="font-mono text-slate-500 text-[11px]">
+                  {n.providerMessageId ? `ID: ${n.providerMessageId} • ` : ""}
+                  {new Date(n.createdAt).toLocaleString("en-IN")}
+                </div>
+              </div>
+            ))
+          )}
         </div>
       )}
 

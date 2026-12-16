@@ -28,7 +28,12 @@ export function evaluateOverdue(complaint: {
   resolutionDueAt: Date | null;
   resolvedAt: Date | null;
 }): boolean {
-  if (complaint.status === "CLOSED" || complaint.status === "RESOLUTION_SUBMITTED" || complaint.status === "CITIZEN_VERIFICATION") {
+  if (
+    complaint.status === "CLOSED" ||
+    complaint.status === "REJECTED" ||
+    complaint.status === "RESOLUTION_SUBMITTED" ||
+    complaint.status === "CITIZEN_VERIFICATION"
+  ) {
     return false;
   }
 
@@ -51,7 +56,7 @@ export async function sweepOverdueComplaints() {
   const candidates = await prisma.complaint.findMany({
     where: {
       status: {
-        notIn: ["RESOLUTION_SUBMITTED", "CITIZEN_VERIFICATION", "CLOSED"],
+        notIn: ["RESOLUTION_SUBMITTED", "CITIZEN_VERIFICATION", "CLOSED", "REJECTED"],
       },
       OR: [
         { resolutionDueAt: { lt: now } },

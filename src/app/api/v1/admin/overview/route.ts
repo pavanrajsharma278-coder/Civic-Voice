@@ -9,6 +9,11 @@ export async function GET() {
     const env = getEnv();
     const isMasterAdmin = actor.role === "PLATFORM_ADMIN";
 
+    const complaintWhere =
+      isMasterAdmin || !actor.officerProfile
+        ? undefined
+        : { departmentId: actor.officerProfile.departmentId };
+
     const [
       users,
       departments,
@@ -19,6 +24,13 @@ export async function GET() {
       moderationReports,
       dispatchRecords,
       auditLogs,
+      complaints,
+      notificationLogs,
+      totalComplaints,
+      resolvedComplaints,
+      overdueComplaints,
+      emailSentCount,
+      emailFailedCount,
     ] = await Promise.all([
       prisma.user.findMany({
         where: isMasterAdmin
@@ -43,7 +55,19 @@ export async function GET() {
           createdAt: true,
         },
       }),
-      prisma.department.findMany({ orderBy: { name: "asc" } }),
+      prisma.department.findMany({
+        orderBy: { name: "asc" },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          officialEmail: true,
+          officialPhone: true,
+          webhookUrl: true,
+          verificationStatus: true,
+          isDemo: true,
+        },
+      }),
       prisma.ward.findMany({ orderBy: { wardNumber: "asc" } }),
       prisma.category.findMany({ orderBy: { name: "asc" } }),
       prisma.sLAPolicy.findMany({
@@ -85,6 +109,55 @@ export async function GET() {
           actor: { select: { displayName: true } },
         },
       }),
+      prisma.complaint.findMany({
+        where: complaintWhere,
+        orderBy: { createdAt: "desc" },
+        take: 60,
+        select: {
+          id: true,
+          complaintCode: true,
+          title: true,
+          areaName: true,
+          status: true,
+          isOverdue: true,
+          isHidden: true,
+          isDemo: true,
+          departmentId: true,
+          createdAt: true,
+          category: { select: { name: true } },
+          department: { select: { name: true, code: true } },
+        },
+      }),
+      prisma.notification.findMany({
+        where: { channel: { in: ["EMAIL", "SMS"] } },
+        orderBy: { createdAt: "desc" },
+        take: 60,
+        select: {
+          id: true,
+          channel: true,
+          deliveryStatus: true,
+          providerMessageId: true,
+          errorMessage: true,
+          title: true,
+          createdAt: true,
+        },
+      }),
+      prisma.complaint.count({ where: complaintWhere }),
+      prisma.complaint.count({
+        where: {
+          ...complaintWhere,
+          status: { in: ["RESOLUTION_SUBMITTED", "CITIZEN_VERIFICATION", "CLOSED"] },
+        },
+      }),
+      prisma.complaint.count({
+        where: {
+          ...complaintWhere,
+          isOverdue: true,
+          status: { notIn: ["CLOSED", "REJECTED"] },
+        },
+      }),
+      prisma.notification.count({ where: { channel: "EMAIL", deliveryStatus: "SENT" } }),
+      prisma.notification.count({ where: { channel: "EMAIL", deliveryStatus: "FAILED" } }),
     ]);
 
     return ok({
@@ -97,6 +170,16 @@ export async function GET() {
       moderationReports,
       dispatchRecords,
       auditLogs,
+      complaints,
+      notificationLogs,
+      analyticsSummary: {
+        totalComplaints,
+        resolvedComplaints,
+        pendingComplaints: totalComplaints - resolvedComplaints,
+        overdueComplaints,
+        emailSentCount,
+        emailFailedCount,
+      },
       integrations: {
         resendConfigured: env.resendConfigured,
         twilioConfigured: env.twilioConfigured,

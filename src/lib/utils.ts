@@ -36,6 +36,8 @@ export function getMarkerColor(
   isOverdue: boolean
 ): "RED" | "YELLOW" | "GREEN" {
   if (status === "CLOSED") return "GREEN";
+  if (status === "REJECTED") return "RED";
+  if (status === "INFO_REQUESTED") return "YELLOW";
   if (isOverdue) return "RED";
   const stage = LIFECYCLE_STAGES.find((s) => s.key === status);
   if (!stage) return "RED";
@@ -43,6 +45,24 @@ export function getMarkerColor(
 }
 
 export function getStageMeta(status: string) {
+  if (status === "INFO_REQUESTED") {
+    return {
+      key: "INFO_REQUESTED",
+      order: 7,
+      label: "Additional Information Requested",
+      shortLabel: "Info Requested",
+      markerColor: "YELLOW" as const,
+    };
+  }
+  if (status === "REJECTED") {
+    return {
+      key: "REJECTED",
+      order: 11,
+      label: "Rejected with Reason",
+      shortLabel: "Rejected",
+      markerColor: "RED" as const,
+    };
+  }
   return (
     LIFECYCLE_STAGES.find((s) => s.key === (status as LifecycleStageKey)) ??
     LIFECYCLE_STAGES[0]

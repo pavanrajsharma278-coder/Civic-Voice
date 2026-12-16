@@ -88,7 +88,7 @@ export function StatusPill({
     >
       <span className={cn("w-1.5 h-1.5 rounded-full", dotClass)} />
       {stage.shortLabel}
-      {isOverdue && status !== "CLOSED" ? " • Overdue" : ""}
+      {isOverdue && status !== "CLOSED" && status !== "REJECTED" ? " • Overdue" : ""}
     </span>
   );
 }
@@ -126,6 +126,13 @@ export function SlaCountdownBadge({
     return (
       <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
         <Clock className="w-3.5 h-3.5" /> Closed & Verified
+      </span>
+    );
+  }
+  if (status === "REJECTED") {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+        <Clock className="w-3.5 h-3.5" /> Rejected
       </span>
     );
   }

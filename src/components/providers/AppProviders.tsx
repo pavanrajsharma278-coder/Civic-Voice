@@ -11,6 +11,7 @@ export type SessionUser = {
   email: string | null;
   phone: string | null;
   role: "CITIZEN" | "OFFICER" | "DEPARTMENT_ADMIN" | "CONTRACTOR" | "PLATFORM_ADMIN";
+  isDemo?: boolean;
   officerProfile?: {
     id: string;
     departmentId: string;

@@ -7,7 +7,11 @@ import { handleApiError, ok } from "@/server/security/api-helpers";
 export async function GET(req: NextRequest) {
   try {
     const user = await requireRole(["OFFICER", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"]);
-    const filter = req.nextUrl.searchParams.get("filter") ?? "ALL"; // ALL | ASSIGNED | NEW | PRIORITY | OVERDUE
+    const sp = req.nextUrl.searchParams;
+    const filter = sp.get("filter") ?? "ALL"; // ALL | ASSIGNED | NEW | PRIORITY | OVERDUE
+    const category = sp.get("category")?.trim();
+    const area = sp.get("area")?.trim();
+    const status = sp.get("status")?.trim();
 
     const where: Prisma.ComplaintWhereInput = { isHidden: false };
 
@@ -31,13 +35,23 @@ export async function GET(req: NextRequest) {
       };
     } else if (filter === "PRIORITY") {
       where.voiceIndexScore = { gte: 50 };
-      where.status = { not: "CLOSED" };
+      where.status = { notIn: ["CLOSED", "REJECTED"] };
     } else if (filter === "OVERDUE") {
       where.isOverdue = true;
-      where.status = { not: "CLOSED" };
+      where.status = { notIn: ["CLOSED", "REJECTED"] };
     }
 
-    const [complaints, contractors, officers] = await Promise.all([
+    if (category && category !== "ALL") {
+      where.category = { slug: category as never };
+    }
+    if (area && area !== "ALL") {
+      where.areaName = { contains: area, mode: "insensitive" };
+    }
+    if (status && status !== "ALL") {
+      where.status = status as never;
+    }
+
+    const [complaints, contractors, officers, categories, wards] = await Promise.all([
       prisma.complaint.findMany({
         where,
         orderBy: [{ isOverdue: "desc" }, { voiceIndexScore: "desc" }, { createdAt: "desc" }],
@@ -69,6 +83,15 @@ export async function GET(req: NextRequest) {
           user: { select: { displayName: true } },
         },
       }),
+      prisma.category.findMany({
+        where: { isActive: true },
+        orderBy: { name: "asc" },
+        select: { slug: true, name: true },
+      }),
+      prisma.ward.findMany({
+        orderBy: { name: "asc" },
+        select: { name: true },
+      }),
     ]);
 
     const stats = {
@@ -77,11 +100,18 @@ export async function GET(req: NextRequest) {
         ? complaints.filter((c) => c.assignedOfficerId === user.officerProfile!.id).length
         : 0,
       newUnacknowledged: complaints.filter((c) => !c.acknowledgedAt).length,
-      overdue: complaints.filter((c) => c.isOverdue && c.status !== "CLOSED").length,
-      highPriority: complaints.filter((c) => c.voiceIndexScore >= 55 && c.status !== "CLOSED").length,
+      overdue: complaints.filter((c) => c.isOverdue && c.status !== "CLOSED" && c.status !== "REJECTED").length,
+      highPriority: complaints.filter((c) => c.voiceIndexScore >= 55 && c.status !== "CLOSED" && c.status !== "REJECTED").length,
     };
 
-    return ok({ complaints, stats, contractors, officers });
+    return ok({
+      complaints,
+      stats,
+      contractors,
+      officers,
+      categories,
+      areas: wards.map((w) => w.name),
+    });
   } catch (err) {
     return handleApiError(err);
   }

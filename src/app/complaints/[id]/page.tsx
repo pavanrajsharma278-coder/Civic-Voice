@@ -9,6 +9,8 @@ import {
   Building2,
   CheckCircle2,
   Copy,
+  Download,
+  ExternalLink,
   Flag,
   Flame,
   MapPin,
@@ -19,6 +21,8 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
+import { getOfficialChannelForDepartment } from "@/lib/bengaluru-channels";
+import { downloadComplaintPdf } from "@/lib/pdf-export";
 import {
   CategoryIcon,
   CviBadge,
@@ -149,8 +153,10 @@ type ComplaintDetailPayload = {
     departmentOfficiallyAcknowledged: boolean;
     latestDispatch: {
       channel: string;
+      forwardingMethod?: string;
       status: string;
       providerResponse: string | null;
+      externalReferenceId?: string | null;
       attemptCount: number;
     } | null;
   };
@@ -410,6 +416,35 @@ export default function ComplaintDetailPage() {
             </motion.button>
 
             <SlaCountdownBadge resolutionDueAt={c.resolutionDueAt} status={c.status} />
+
+            <button
+              type="button"
+              onClick={() =>
+                downloadComplaintPdf({
+                  complaintCode: c.complaintCode,
+                  title: c.title,
+                  description: c.description,
+                  categoryName: c.category.name,
+                  departmentName: c.department?.name ?? "Pending Routing",
+                  officialPortal: getOfficialChannelForDepartment(c.department?.code).portalUrl,
+                  status: c.status,
+                  areaName: c.areaName,
+                  landmark: c.landmark,
+                  latitude: c.latitude,
+                  longitude: c.longitude,
+                  createdAt: c.createdAt,
+                  govtReferenceId: routingTruth.latestDispatch?.externalReferenceId ?? null,
+                  history: c.statusHistory.map((h) => ({
+                    status: h.toStatus,
+                    createdAt: h.createdAt,
+                    note: h.note,
+                  })),
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Download className="w-3.5 h-3.5" /> Download PDF
+            </button>
           </div>
 
           {c.status === "CITIZEN_VERIFICATION" && c.isViewerReporter && (
@@ -601,44 +636,107 @@ export default function ComplaintDetailPage() {
           <div className="glass-panel rounded-3xl p-6 space-y-4">
             <h2 className="font-display font-bold text-lg flex items-center gap-2">
               <Building2 className="w-5 h-5 text-civic-500" />
-              Department Routing & Dispatch Truth
+              Official Government Communication
             </h2>
-            <div className="space-y-2.5 text-xs">
-              {[
-                { label: "1. Stored in Civic Voice DB", done: routingTruth.storedInCivicVoice },
-                { label: "2. Routed Internally to Department", done: routingTruth.routedInternally },
-                { label: "3. Sent Externally (Email / Webhook)", done: routingTruth.sentExternally },
-                {
-                  label: "4. External Delivery Confirmed",
-                  done: routingTruth.externalDeliveryConfirmed,
-                },
-                {
-                  label: "5. Department Officially Acknowledged",
-                  done: routingTruth.departmentOfficiallyAcknowledged,
-                },
-              ].map((step) => (
-                <div
-                  key={step.label}
-                  className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-100/70 dark:bg-slate-900/60"
-                >
-                  <span className="font-medium">{step.label}</span>
-                  <span
-                    className={cn(
-                      "font-mono font-bold text-[11px]",
-                      step.done ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400"
+            {(() => {
+              const official = getOfficialChannelForDepartment(c.department?.code);
+              const d = routingTruth.latestDispatch;
+              const attempted = Boolean(d && d.attemptCount > 0);
+              const failed = d?.status === "FAILED";
+              return (
+                <div className="space-y-3">
+                  <div className="space-y-2 text-xs">
+                    {[
+                      { label: "1. Saved in Civic Voice", done: routingTruth.storedInCivicVoice },
+                      { label: "2. Ready for forwarding", done: routingTruth.routedInternally },
+                      { label: "3. Forwarding attempted", done: attempted },
+                      {
+                        label: "4. Delivery confirmed",
+                        done: routingTruth.externalDeliveryConfirmed,
+                      },
+                      {
+                        label: "5. Official acknowledgement received",
+                        done: routingTruth.departmentOfficiallyAcknowledged,
+                      },
+                    ].map((step) => (
+                      <div
+                        key={step.label}
+                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-100/70 dark:bg-slate-900/60"
+                      >
+                        <span className="font-medium">{step.label}</span>
+                        <span
+                          className={cn(
+                            "font-mono font-bold text-[11px]",
+                            step.done ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400"
+                          )}
+                        >
+                          {step.done ? "CONFIRMED" : "PENDING"}
+                        </span>
+                      </div>
+                    ))}
+                    {failed && (
+                      <div className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300 font-semibold">
+                        Forwarding failed — queued for safe retry or manual portal submission.
+                      </div>
                     )}
-                  >
-                    {step.done ? "CONFIRMED" : "PENDING"}
-                  </span>
+                  </div>
+
+                  {d && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 rounded-xl p-3 space-y-1">
+                      <div>
+                        Channel: <strong>{d.forwardingMethod ?? d.channel}</strong>{" "}
+                        {d.externalReferenceId ? `• Govt Ref: ${d.externalReferenceId}` : ""}
+                      </div>
+                      <div>{d.providerResponse ?? "Queued"}</div>
+                    </div>
+                  )}
+
+                  <div className="rounded-2xl p-3.5 bg-civic-500/8 border border-civic-500/20 text-xs space-y-2">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      {official.portalName}
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                      Civic Voice is an independent platform and is <strong>not</strong> an official
+                      BBMP or Karnataka Government portal. Automated portal submission requires
+                      agency API authorization. To file directly with the government now:
+                    </p>
+                    <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                      <li>Click <strong>Download PDF</strong> above to save your complaint record.</li>
+                      <li>Open the official portal below and submit with your PDF &amp; GPS ({c.latitude.toFixed(4)}, {c.longitude.toFixed(4)}).</li>
+                      <li>Helpline: <strong>{official.helpline}</strong> • State iPGRS: <strong>{official.escalationHelpline}</strong>.</li>
+                    </ol>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <a
+                        href={official.portalUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-civic-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        Open {c.department?.code ?? "Official"} Portal <ExternalLink className="w-3 h-3" />
+                      </a>
+                      {official.citizenViewUrl && (
+                        <a
+                          href={official.citizenViewUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          BBMP Citizen View <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                      <a
+                        href={official.escalationPortal}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        Karnataka iPGRS <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
                 </div>
-              ))}
-            </div>
-            {routingTruth.latestDispatch && (
-              <p className="text-[11px] text-slate-500 bg-slate-100 dark:bg-slate-900 rounded-xl p-3">
-                Channel: <strong>{routingTruth.latestDispatch.channel}</strong> •{" "}
-                {routingTruth.latestDispatch.providerResponse ?? "Queued"}
-              </p>
-            )}
+              );
+            })()}
           </div>
 
           {/* Responsibility Directory Card */}

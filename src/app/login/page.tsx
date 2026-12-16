@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { KeyRound, Mail, Phone, ShieldCheck, Sparkles } from "lucide-react";
+import { KeyRound, Mail, ShieldCheck, Sparkles } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
 import { cn } from "@/lib/utils";
 
@@ -24,13 +24,20 @@ export default function LoginPage() {
   const { refreshUser, pushToast } = useApp();
 
   const [mode, setMode] = useState<"password" | "otp">("password");
-  const [channel, setChannel] = useState<"EMAIL" | "SMS">("EMAIL");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpRequested, setOtpRequested] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
   const [devBanner, setDevBanner] = useState<{ notice: string; code?: string } | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
 
   const redirectByRole = (role?: string) => {
     if (role === "PLATFORM_ADMIN") router.push("/admin");
@@ -42,18 +49,25 @@ export default function LoginPage() {
   const handleRequestOtp = async () => {
     setLoading(true);
     setDevBanner(null);
+    setErrorBanner(null);
     try {
       const res = await fetch("/api/v1/auth/otp/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier, channel, purpose: "LOGIN" }),
+        body: JSON.stringify({ identifier, channel: "EMAIL", purpose: "LOGIN" }),
       });
       const json = await res.json();
       if (!res.ok) {
-        pushToast(json.error ?? "Failed to request OTP", "error");
+        const msg = json.error ?? "Failed to request OTP";
+        setErrorBanner(msg);
+        pushToast(msg, "error");
+        if (json.details?.retryAfterSeconds) {
+          setCooldown(Number(json.details.retryAfterSeconds));
+        }
         return;
       }
       setOtpRequested(true);
+      setCooldown(json.data?.cooldownSeconds ?? 60);
       if (json.data?.provider === "LOCAL_DEV_MODE") {
         setDevBanner({ notice: json.data.notice, code: json.data.devCode });
       } else {
@@ -67,10 +81,11 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setErrorBanner(null);
     try {
       const payload =
         mode === "otp"
-          ? { identifier, channel, otpCode }
+          ? { identifier, channel: "EMAIL", otpCode }
           : { identifier, password };
       const res = await fetch("/api/v1/auth/login", {
         method: "POST",
@@ -79,7 +94,9 @@ export default function LoginPage() {
       });
       const json = await res.json();
       if (!res.ok) {
-        pushToast(json.error ?? "Login failed.", "error");
+        const msg = json.error ?? "Login failed.";
+        setErrorBanner(msg);
+        pushToast(msg, "error");
         return;
       }
       await refreshUser();
@@ -129,7 +146,10 @@ export default function LoginPage() {
         <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900">
           <button
             type="button"
-            onClick={() => setMode("password")}
+            onClick={() => {
+              setMode("password");
+              setErrorBanner(null);
+            }}
             className={cn(
               "py-2 rounded-xl text-xs font-semibold transition-colors",
               mode === "password"
@@ -141,15 +161,18 @@ export default function LoginPage() {
           </button>
           <button
             type="button"
-            onClick={() => setMode("otp")}
+            onClick={() => {
+              setMode("otp");
+              setErrorBanner(null);
+            }}
             className={cn(
-              "py-2 rounded-xl text-xs font-semibold transition-colors",
+              "py-2 rounded-xl text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5",
               mode === "otp"
                 ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm"
                 : "text-slate-500"
             )}
           >
-            OTP Login
+            <Mail className="w-3.5 h-3.5" /> Email OTP Login
           </button>
         </div>
 
@@ -165,51 +188,21 @@ export default function LoginPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === "otp" && (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setChannel("EMAIL")}
-                className={cn(
-                  "flex-1 py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5",
-                  channel === "EMAIL"
-                    ? "bg-civic-600 text-white border-civic-600"
-                    : "border-slate-200 dark:border-slate-700"
-                )}
-              >
-                <Mail className="w-3.5 h-3.5" /> Email
-              </button>
-              <button
-                type="button"
-                onClick={() => setChannel("SMS")}
-                className={cn(
-                  "flex-1 py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5",
-                  channel === "SMS"
-                    ? "bg-civic-600 text-white border-civic-600"
-                    : "border-slate-200 dark:border-slate-700"
-                )}
-              >
-                <Phone className="w-3.5 h-3.5" /> Mobile SMS
-              </button>
-            </div>
-          )}
+        {errorBanner && (
+          <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300">
+            {errorBanner}
+          </div>
+        )}
 
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold mb-1.5">
-              {mode === "otp" && channel === "SMS"
-                ? "Mobile Number (e.g. 9880000001 or +919880000001)"
-                : "Email Address or Mobile Number"}
-            </label>
+            <label className="block text-xs font-semibold mb-1.5">Email Address</label>
             <input
+              type={mode === "otp" ? "email" : "text"}
               required
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              placeholder={
-                mode === "otp" && channel === "SMS"
-                  ? "+919880000001"
-                  : "citizen@civicvoice.local"
-              }
+              placeholder="citizen@example.com"
               className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
             />
           </div>
@@ -235,15 +228,21 @@ export default function LoginPage() {
             <div className="space-y-3">
               <button
                 type="button"
-                disabled={loading || !identifier}
+                disabled={loading || !identifier || cooldown > 0}
                 onClick={handleRequestOtp}
                 className="w-full py-2.5 rounded-xl border border-civic-500 text-civic-600 dark:text-civic-400 text-xs font-semibold hover:bg-civic-500/10 disabled:opacity-50"
               >
-                {otpRequested ? "Resend OTP" : "Send Verification OTP"}
+                {cooldown > 0
+                  ? `Resend Email OTP (${cooldown}s)`
+                  : otpRequested
+                  ? "Resend Email OTP"
+                  : "Send Verification Email OTP"}
               </button>
               {otpRequested && (
                 <div>
-                  <label className="block text-xs font-semibold mb-1.5">6-Digit OTP</label>
+                  <label className="block text-xs font-semibold mb-1.5">
+                    6-Digit Email OTP (Expires in 5 minutes)
+                  </label>
                   <input
                     required
                     value={otpCode}
@@ -270,13 +269,13 @@ export default function LoginPage() {
         <p className="text-center text-xs text-slate-500">
           New citizen?{" "}
           <Link href="/register" className="text-civic-600 font-semibold hover:underline">
-            Register with OTP
+            Register with Email OTP
           </Link>
         </p>
       </div>
 
       {/* Quick Demo Persona Switcher (disabled in production unless explicitly enabled) */}
-      {SHOW_DEMO_LOGIN && (
+      {SHOW_DEMO_LOGIN ? (
         <div className="glass-panel rounded-3xl p-5 space-y-3">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
             <Sparkles className="w-3.5 h-3.5" /> Demonstration Environment Quick Access
@@ -294,6 +293,31 @@ export default function LoginPage() {
                 className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-civic-600 hover:text-white text-xs font-medium transition-colors"
               >
                 {acc.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="glass-panel rounded-3xl p-5 space-y-2 text-xs">
+          <div className="font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+            Presentation Walkthrough: Sample Demo Accounts
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Seeded accounts below are tagged <strong>Demo Record</strong> for role walkthroughs
+            (never mixed with real citizen accounts):
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+            {DEMO_ACCOUNTS.map((acc) => (
+              <button
+                key={acc.email}
+                type="button"
+                onClick={() => {
+                  setMode("password");
+                  setIdentifier(acc.email);
+                }}
+                className="text-left px-2.5 py-1.5 rounded-lg bg-slate-100/80 dark:bg-slate-900/70 hover:bg-civic-500/10 truncate"
+              >
+                {acc.label}: {acc.email}
               </button>
             ))}
           </div>

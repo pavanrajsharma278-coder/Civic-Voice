@@ -7,15 +7,17 @@ import { notifyUser } from "./notifications";
 const ALLOWED_TRANSITIONS: Record<ComplaintStatus, ComplaintStatus[]> = {
   SUBMITTED: ["RECEIVED_BY_CIVIC_VOICE"],
   RECEIVED_BY_CIVIC_VOICE: ["ROUTING_INITIATED"],
-  ROUTING_INITIATED: ["DEPARTMENT_DELIVERY_CONFIRMED", "DEPARTMENT_ACKNOWLEDGED"],
-  DEPARTMENT_DELIVERY_CONFIRMED: ["DEPARTMENT_ACKNOWLEDGED"],
-  DEPARTMENT_ACKNOWLEDGED: ["OFFICER_ASSIGNED", "INVESTIGATION_STARTED"],
-  OFFICER_ASSIGNED: ["INVESTIGATION_STARTED", "ACTION_INITIATED"],
-  INVESTIGATION_STARTED: ["ACTION_INITIATED", "RESOLUTION_SUBMITTED"],
-  ACTION_INITIATED: ["RESOLUTION_SUBMITTED"],
+  ROUTING_INITIATED: ["DEPARTMENT_DELIVERY_CONFIRMED", "DEPARTMENT_ACKNOWLEDGED", "REJECTED"],
+  DEPARTMENT_DELIVERY_CONFIRMED: ["DEPARTMENT_ACKNOWLEDGED", "REJECTED"],
+  DEPARTMENT_ACKNOWLEDGED: ["OFFICER_ASSIGNED", "INVESTIGATION_STARTED", "INFO_REQUESTED", "REJECTED"],
+  OFFICER_ASSIGNED: ["INVESTIGATION_STARTED", "ACTION_INITIATED", "INFO_REQUESTED", "REJECTED"],
+  INVESTIGATION_STARTED: ["ACTION_INITIATED", "RESOLUTION_SUBMITTED", "INFO_REQUESTED", "REJECTED"],
+  ACTION_INITIATED: ["RESOLUTION_SUBMITTED", "INFO_REQUESTED"],
+  INFO_REQUESTED: ["INVESTIGATION_STARTED", "ACTION_INITIATED", "RESOLUTION_SUBMITTED", "REJECTED"],
   RESOLUTION_SUBMITTED: ["CITIZEN_VERIFICATION", "ACTION_INITIATED"],
   CITIZEN_VERIFICATION: ["CLOSED", "INVESTIGATION_STARTED"],
   CLOSED: [],
+  REJECTED: [],
 };
 
 const ROLE_REQUIREMENTS: Record<ComplaintStatus, UserRole[]> = {
@@ -27,9 +29,11 @@ const ROLE_REQUIREMENTS: Record<ComplaintStatus, UserRole[]> = {
   OFFICER_ASSIGNED: ["OFFICER", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"],
   INVESTIGATION_STARTED: ["OFFICER", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"],
   ACTION_INITIATED: ["OFFICER", "CONTRACTOR", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"],
+  INFO_REQUESTED: ["OFFICER", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"],
   RESOLUTION_SUBMITTED: ["OFFICER", "CONTRACTOR", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"],
   CITIZEN_VERIFICATION: ["OFFICER", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"],
   CLOSED: ["CITIZEN", "OFFICER", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"],
+  REJECTED: ["OFFICER", "DEPARTMENT_ADMIN", "PLATFORM_ADMIN"],
 };
 
 export class LifecycleTransitionError extends Error {
@@ -109,6 +113,24 @@ export async function transitionComplaintStatus(params: {
   }
   if (params.projectId) {
     updateData.projectId = params.projectId;
+  }
+  if (params.toStatus === "REJECTED") {
+    if (!params.note || params.note.trim().length < 5) {
+      throw new LifecycleTransitionError(
+        "A clear rejection reason (at least 5 characters) is required when rejecting a complaint.",
+        400
+      );
+    }
+    updateData.isOverdue = false;
+    updateData.closedAt = now;
+  }
+  if (params.toStatus === "INFO_REQUESTED") {
+    if (!params.note || params.note.trim().length < 5) {
+      throw new LifecycleTransitionError(
+        "Please specify what additional information or evidence is requested from the citizen.",
+        400
+      );
+    }
   }
   if (params.toStatus === "RESOLUTION_SUBMITTED") {
     updateData.resolvedAt = now;
@@ -217,13 +239,21 @@ export async function transitionComplaintStatus(params: {
 
   await recomputeAndPersistCvi(complaint.id);
 
-  // Notify original reporter
+  // Notify original reporter with clear context
   if (complaint.reporterId !== params.actor.id) {
+    const titleByStatus: Partial<Record<ComplaintStatus, string>> = {
+      DEPARTMENT_ACKNOWLEDGED: `Department Acknowledged ${complaint.complaintCode}`,
+      INFO_REQUESTED: `Additional Information Requested (${complaint.complaintCode})`,
+      RESOLUTION_SUBMITTED: `Resolution Submitted for ${complaint.complaintCode}`,
+      CITIZEN_VERIFICATION: `Please Verify Resolution (${complaint.complaintCode})`,
+      CLOSED: `Complaint Closed (${complaint.complaintCode})`,
+      REJECTED: `Complaint Rejected (${complaint.complaintCode})`,
+    };
     await notifyUser({
       userId: complaint.reporterId,
       complaintId: complaint.id,
       type: "STATUS_UPDATE",
-      title: `Update on ${complaint.complaintCode}`,
+      title: titleByStatus[params.toStatus] ?? `Update on ${complaint.complaintCode}`,
       body: `Status moved to ${params.toStatus.replaceAll("_", " ")}${
         params.note ? `: ${params.note}` : "."
       }`,

@@ -4,6 +4,7 @@ import { prisma } from "@/server/db/prisma";
 import { registerSchema } from "@/lib/validators/auth";
 import { hashPassword } from "@/server/security/crypto";
 import { assertSameOrigin, createSession } from "@/server/security/session";
+import { notifyUser } from "@/server/services/notifications";
 import { verifyAndConsumeOtp } from "@/server/services/otp";
 import { fail, handleApiError, ok } from "@/server/security/api-helpers";
 
@@ -83,6 +84,13 @@ export async function POST(req: NextRequest) {
         entityId: user.id,
         metadata: { channel: parsed.channel },
       },
+    });
+
+    await notifyUser({
+      userId: user.id,
+      type: "SYSTEM",
+      title: "Welcome to Civic Voice — Account Verified",
+      body: `Hello ${user.fullName}, your Civic Voice Bengaluru citizen account is now verified and active.`,
     });
 
     return ok({ user }, undefined, 201);

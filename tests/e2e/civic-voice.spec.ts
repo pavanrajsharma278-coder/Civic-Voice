@@ -85,6 +85,8 @@ test.describe("Civic Voice Full-Stack End-to-End Verification", () => {
 
     await page.getByLabel(/Civic Voice Privacy Policy/i).check();
     await page.getByRole("button", { name: /Submit Grievance/i }).click();
+    await expect(page.getByText("Grievance Submitted Successfully")).toBeVisible();
+    await page.getByRole("link", { name: /Track Complaint/i }).click();
     await page.waitForURL("**/complaints/**");
 
     // Verify 11-stage timeline & comment posting

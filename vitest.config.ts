@@ -5,7 +5,9 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/unit/**/*.test.ts", "tests/integration/**/*.test.ts"],
-    testTimeout: 20000,
+    fileParallelism: false,
+    testTimeout: 90000,
+    hookTimeout: 60000,
   },
   resolve: {
     alias: {

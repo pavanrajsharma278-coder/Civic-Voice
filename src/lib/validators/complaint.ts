@@ -2,7 +2,12 @@ import { z } from "zod";
 import { COMPLAINT_CATEGORIES, LIFECYCLE_STAGES } from "@/lib/constants";
 
 const categorySlugs = COMPLAINT_CATEGORIES.map((c) => c.slug) as [string, ...string[]];
-const lifecycleKeys = LIFECYCLE_STAGES.map((s) => s.key) as [string, ...string[]];
+const lifecycleKeys = [
+  LIFECYCLE_STAGES[0].key,
+  ...LIFECYCLE_STAGES.slice(1).map((s) => s.key),
+  "INFO_REQUESTED",
+  "REJECTED",
+] as [string, ...string[]];
 
 export const createComplaintSchema = z.object({
   categorySlug: z.enum(categorySlugs),
