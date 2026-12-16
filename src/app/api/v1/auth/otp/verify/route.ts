@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
   try {
     if (!assertSameOrigin(req)) return fail("Invalid request origin.", 403);
     const ip = await getClientIp(req);
-    const rl = checkRateLimit(`otp:verify:${ip}`, 30, 15 * 60 * 1000);
+    const rl = await checkRateLimit(`otp:verify:${ip}`, 30, 15 * 60 * 1000);
     if (!rl.allowed) return fail("Too many verification attempts.", 429);
 
     const parsed = otpVerifySchema.parse(await req.json());

@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
+import { getEnv } from "@/lib/env";
 import { prisma } from "@/server/db/prisma";
 import { getMarkerColor } from "@/lib/utils";
 import { handleApiError, ok } from "@/server/security/api-helpers";
@@ -11,7 +12,11 @@ export async function GET(req: NextRequest) {
     const statusFilter = sp.get("markerColor"); // RED | YELLOW | GREEN
     const wardId = sp.get("wardId");
     const timeframe = sp.get("timeframe");
-    const includeDemo = sp.get("includeDemo") !== "false";
+    const includeDemoParam = sp.get("includeDemo");
+    const includeDemo =
+      includeDemoParam !== null
+        ? includeDemoParam === "true"
+        : getEnv().defaultIncludeDemo;
 
     const where: Prisma.ComplaintWhereInput = {
       isHidden: false,

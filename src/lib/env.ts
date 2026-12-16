@@ -9,6 +9,9 @@ export function getEnv() {
       process.env.TWILIO_AUTH_TOKEN?.trim() &&
       process.env.TWILIO_PHONE_NUMBER?.trim()
   );
+  const msg91Configured = Boolean(
+    process.env.MSG91_AUTH_KEY?.trim() && process.env.MSG91_TEMPLATE_ID?.trim()
+  );
 
   const blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() ?? "";
   const isVercel = process.env.VERCEL === "1";
@@ -22,6 +25,9 @@ export function getEnv() {
     isVercel,
     appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
     defaultCity: process.env.NEXT_PUBLIC_DEFAULT_CITY ?? "bengaluru",
+    privacyPolicyVersion: "2026-12-v1",
+    enableDemoLogin: !isProd || process.env.NEXT_PUBLIC_ENABLE_DEMO_LOGIN === "true",
+    defaultIncludeDemo: !isProd || process.env.DEFAULT_INCLUDE_DEMO === "true",
     sessionSecret:
       process.env.SESSION_SECRET ??
       (isProd ? "" : "civic-voice-local-dev-session-secret-do-not-use-in-prod"),
@@ -37,6 +43,10 @@ export function getEnv() {
     twilioSid: process.env.TWILIO_ACCOUNT_SID?.trim() ?? "",
     twilioToken: process.env.TWILIO_AUTH_TOKEN?.trim() ?? "",
     twilioPhone: process.env.TWILIO_PHONE_NUMBER?.trim() ?? "",
+    msg91Configured,
+    msg91AuthKey: process.env.MSG91_AUTH_KEY?.trim() ?? "",
+    msg91TemplateId: process.env.MSG91_TEMPLATE_ID?.trim() ?? "",
+    msg91SenderId: process.env.MSG91_SENDER_ID?.trim() ?? "CVOICE",
     storageDriver,
     blobToken,
     localUploadDir: process.env.LOCAL_UPLOAD_DIR ?? "./storage/uploads",

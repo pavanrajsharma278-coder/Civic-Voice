@@ -28,7 +28,7 @@ export default function MapPage() {
   const [markerColor, setMarkerColor] = useState("ALL");
   const [wardName, setWardName] = useState("ALL");
   const [timeframe, setTimeframe] = useState("ALL");
-  const [includeDemo, setIncludeDemo] = useState(true);
+  const [includeDemo, setIncludeDemo] = useState(process.env.NODE_ENV !== "production");
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [showListDrawer, setShowListDrawer] = useState(false);

@@ -93,5 +93,8 @@ Never commit `.env` or real secrets to GitHub. Configure these in **Vercel Proje
 | `BLOB_READ_WRITE_TOKEN` | **Yes (for uploads)** | Automatically added when you attach a Vercel Blob store |
 | `RESEND_API_KEY` | Optional | Resend API key for real Email OTP delivery |
 | `EMAIL_FROM` | Optional | Verified sender address for Resend emails |
-| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_PHONE_NUMBER` | Optional | Twilio credentials for real SMS OTP delivery |
+| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_PHONE_NUMBER` | Optional | Twilio credentials for SMS OTP & SMS alerts |
+| `MSG91_AUTH_KEY` / `MSG91_TEMPLATE_ID` / `MSG91_SENDER_ID` | Optional | MSG91 credentials for India DLT-compliant SMS OTP |
+| `DEFAULT_INCLUDE_DEMO` | Optional | Set `false` in production (default) to hide demo samples unless toggled |
+| `NEXT_PUBLIC_ENABLE_DEMO_LOGIN` | Optional | Set `false` in production (default) to hide one-click demo buttons |
 | `AUTH_DEV_OTP_MODE` | Local Dev Only | Ignored when `NODE_ENV=production` |

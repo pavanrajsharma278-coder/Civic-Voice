@@ -2,9 +2,16 @@ import { getEnv } from "@/lib/env";
 
 export type OtpDeliveryResult = {
   delivered: boolean;
-  provider: "RESEND" | "TWILIO" | "LOCAL_DEV_MODE";
+  provider: "RESEND" | "TWILIO" | "MSG91" | "LOCAL_DEV_MODE";
   devCode?: string;
   notice: string;
+};
+
+export type MessageDeliveryResult = {
+  sent: boolean;
+  provider: "RESEND" | "TWILIO" | "MSG91" | "UNCONFIGURED";
+  messageId?: string;
+  error?: string;
 };
 
 export class ProviderNotConfiguredError extends Error {
@@ -56,6 +63,41 @@ export async function deliverOtp(params: {
     };
   }
 
+  if (params.channel === "SMS" && env.msg91Configured) {
+    const mobile = params.identifier.replace(/^\+/, "");
+    const res = await fetch("https://control.msg91.com/api/v5/flow/", {
+      method: "POST",
+      headers: {
+        authkey: env.msg91AuthKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        template_id: env.msg91TemplateId,
+        sender: env.msg91SenderId,
+        short_url: "0",
+        recipients: [
+          {
+            mobiles: mobile,
+            otp: params.code,
+            var1: params.code,
+            purpose: params.purpose,
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`MSG91 SMS delivery failed (${res.status}): ${errText}`);
+    }
+
+    return {
+      delivered: true,
+      provider: "MSG91",
+      notice: "Verification code sent via SMS (MSG91).",
+    };
+  }
+
   if (params.channel === "SMS" && env.twilioConfigured) {
     const url = `https://api.twilio.com/2010-04-01/Accounts/${env.twilioSid}/Messages.json`;
     const body = new URLSearchParams({
@@ -82,7 +124,7 @@ export async function deliverOtp(params: {
     return {
       delivered: true,
       provider: "TWILIO",
-      notice: "Verification code sent via SMS.",
+      notice: "Verification code sent via SMS (Twilio).",
     };
   }
 
@@ -101,7 +143,9 @@ export async function deliverOtp(params: {
 
   throw new ProviderNotConfiguredError(
     `No ${params.channel} OTP provider is configured and Local Development OTP Mode is disabled. Configure ${
-      params.channel === "EMAIL" ? "RESEND_API_KEY" : "TWILIO_ACCOUNT_SID/AUTH_TOKEN/PHONE_NUMBER"
+      params.channel === "EMAIL"
+        ? "RESEND_API_KEY"
+        : "MSG91_AUTH_KEY/MSG91_TEMPLATE_ID or TWILIO_ACCOUNT_SID/AUTH_TOKEN/PHONE_NUMBER"
     }.`
   );
 }
@@ -110,7 +154,7 @@ export async function sendTransactionalEmail(params: {
   to: string;
   subject: string;
   html: string;
-}): Promise<{ sent: boolean; provider: string; error?: string }> {
+}): Promise<MessageDeliveryResult> {
   const env = getEnv();
   if (!env.resendConfigured) {
     return { sent: false, provider: "UNCONFIGURED" };
@@ -132,7 +176,8 @@ export async function sendTransactionalEmail(params: {
     if (!res.ok) {
       return { sent: false, provider: "RESEND", error: await res.text() };
     }
-    return { sent: true, provider: "RESEND" };
+    const json = (await res.json().catch(() => null)) as { id?: string } | null;
+    return { sent: true, provider: "RESEND", messageId: json?.id };
   } catch (err) {
     return {
       sent: false,
@@ -140,4 +185,43 @@ export async function sendTransactionalEmail(params: {
       error: err instanceof Error ? err.message : "Unknown email error",
     };
   }
+}
+
+export async function sendTransactionalSms(params: {
+  to: string;
+  body: string;
+}): Promise<MessageDeliveryResult> {
+  const env = getEnv();
+  if (env.twilioConfigured) {
+    try {
+      const url = `https://api.twilio.com/2010-04-01/Accounts/${env.twilioSid}/Messages.json`;
+      const payload = new URLSearchParams({
+        To: params.to,
+        From: env.twilioPhone,
+        Body: params.body.slice(0, 320),
+      });
+      const authHeader = Buffer.from(`${env.twilioSid}:${env.twilioToken}`).toString("base64");
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: payload.toString(),
+      });
+      if (!res.ok) {
+        return { sent: false, provider: "TWILIO", error: await res.text() };
+      }
+      const json = (await res.json().catch(() => null)) as { sid?: string } | null;
+      return { sent: true, provider: "TWILIO", messageId: json?.sid };
+    } catch (err) {
+      return {
+        sent: false,
+        provider: "TWILIO",
+        error: err instanceof Error ? err.message : "Unknown SMS error",
+      };
+    }
+  }
+
+  return { sent: false, provider: "UNCONFIGURED" };
 }

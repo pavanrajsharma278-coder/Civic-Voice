@@ -16,7 +16,7 @@ import { ComplaintCard, type ComplaintSummaryItem } from "@/components/complaint
 import { EmptyState, SkeletonCard } from "@/components/ui/CivicBadges";
 
 export default function CitizenDashboardPage() {
-  const { user, authLoading, pushToast, refreshUser } = useApp();
+  const { user, authLoading, pushToast, refreshUser, logout } = useApp();
   const [myComplaints, setMyComplaints] = useState<ComplaintSummaryItem[]>([]);
   const [nearbyComplaints, setNearbyComplaints] = useState<ComplaintSummaryItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,6 +74,23 @@ export default function CitizenDashboardPage() {
     if (res.ok) {
       await refreshUser();
       pushToast("Profile & notification preferences saved.", "success");
+    }
+  };
+
+  const deleteAccount = async () => {
+    if (
+      !window.confirm(
+        "Permanently anonymize your account? Your email, mobile number, and name will be erased and you will be signed out."
+      )
+    ) {
+      return;
+    }
+    const res = await fetch("/api/v1/profile", { method: "DELETE" });
+    if (res.ok) {
+      await logout();
+      pushToast("Your personal details have been anonymized and erased.", "info");
+    } else {
+      pushToast("Could not delete account. Please try again.", "error");
     }
   };
 
@@ -225,6 +242,22 @@ export default function CitizenDashboardPage() {
           >
             Save Preferences
           </button>
+
+          <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
+            <div className="text-[11px] text-slate-500">
+              Data Privacy &amp; Retention:{" "}
+              <Link href="/privacy" className="text-civic-600 hover:underline">
+                Read Privacy Policy
+              </Link>
+            </div>
+            <button
+              type="button"
+              onClick={deleteAccount}
+              className="w-full py-2 rounded-xl border border-rose-500/40 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-500/10"
+            >
+              Anonymize &amp; Delete My Personal Account
+            </button>
+          </div>
         </form>
       </div>
     </div>

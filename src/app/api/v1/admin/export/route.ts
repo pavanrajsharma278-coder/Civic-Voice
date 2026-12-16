@@ -1,12 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
-import { requireRole } from "@/server/security/session";
+import { getClientIp, requireRole } from "@/server/security/session";
+import { hashIp } from "@/server/security/crypto";
 import { handleApiError } from "@/server/security/api-helpers";
 
 export async function GET(req: NextRequest) {
   try {
-    await requireRole(["PLATFORM_ADMIN", "DEPARTMENT_ADMIN"]);
+    const admin = await requireRole(["PLATFORM_ADMIN", "DEPARTMENT_ADMIN"]);
     const format = req.nextUrl.searchParams.get("format") ?? "csv";
+    const ip = await getClientIp(req);
+
+    await prisma.auditLog.create({
+      data: {
+        actorId: admin.id,
+        actorRole: admin.role,
+        action: "ADMIN_EXPORT_DOWNLOADED",
+        entityType: "Complaint",
+        entityId: "export",
+        metadata: { format },
+        ipHash: hashIp(ip),
+      },
+    });
 
     const complaints = await prisma.complaint.findMany({
       orderBy: { createdAt: "desc" },

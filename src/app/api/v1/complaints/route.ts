@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
+import { getEnv } from "@/lib/env";
 import { prisma } from "@/server/db/prisma";
 import { createComplaintSchema } from "@/lib/validators/complaint";
 import { haversineDistanceMeters } from "@/lib/utils";
@@ -13,6 +14,7 @@ import {
 import { hashIp } from "@/server/security/crypto";
 import { computeSlaDeadlines } from "@/server/services/sla";
 import { calculateCommunityVoiceIndex } from "@/server/services/cvi";
+import { notifyUser } from "@/server/services/notifications";
 import { routeAndEnqueueComplaint } from "@/server/services/routing";
 import { fail, handleApiError, ok } from "@/server/security/api-helpers";
 
@@ -26,7 +28,10 @@ export async function GET(req: NextRequest) {
     const wardId = sp.get("wardId")?.trim();
     const area = sp.get("area")?.trim();
     const sort = sp.get("sort")?.trim() || "recent"; // trending | nearby | supported | recent | overdue | resolved
-    const includeDemo = sp.get("includeDemo") !== "false";
+    const env = getEnv();
+    const includeDemoParam = sp.get("includeDemo");
+    const includeDemo =
+      includeDemoParam !== null ? includeDemoParam === "true" : env.defaultIncludeDemo;
     const mine = sp.get("mine") === "true";
     const lat = sp.get("lat") ? Number(sp.get("lat")) : null;
     const lng = sp.get("lng") ? Number(sp.get("lng")) : null;
@@ -194,7 +199,7 @@ export async function POST(req: NextRequest) {
     if (!assertSameOrigin(req)) return fail("Invalid request origin.", 403);
     const user = await requireAuth();
 
-    const rl = checkRateLimit(`complaint:create:${user.id}`, 10, 15 * 60 * 1000);
+    const rl = await checkRateLimit(`complaint:create:${user.id}`, 10, 15 * 60 * 1000);
     if (!rl.allowed) return fail("Complaint submission rate limit reached. Try again later.", 429);
 
     const parsed = createComplaintSchema.parse(await req.json());
@@ -323,7 +328,24 @@ export async function POST(req: NextRequest) {
         },
       });
 
+      await tx.user.updateMany({
+        where: { id: user.id, consentAcceptedAt: null },
+        data: {
+          consentAcceptedAt: new Date(),
+          consentVersion: getEnv().privacyPolicyVersion,
+        },
+      });
+
       return created;
+    });
+
+    // Notify citizen of successful registration
+    await notifyUser({
+      userId: user.id,
+      complaintId: complaint.id,
+      type: "STATUS_UPDATE",
+      title: `Grievance Registered (${complaint.complaintCode})`,
+      body: `Your ${category.name} report in ${parsed.areaName} has been recorded with tracking ID ${complaint.complaintCode}.`,
     });
 
     // Execute department routing & outbox dispatch

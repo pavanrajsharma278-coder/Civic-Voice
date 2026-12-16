@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
 import { readStoredMedia } from "@/server/security/upload";
-import { getCurrentUser } from "@/server/security/session";
+import { assertJurisdiction, getCurrentUser } from "@/server/security/session";
 
 export async function GET(
   _req: NextRequest,
@@ -10,21 +10,46 @@ export async function GET(
   const { id } = await context.params;
   const media = await prisma.complaintMedia.findUnique({
     where: { id },
-    include: { complaint: { select: { isHidden: true, reporterId: true } } },
+    include: {
+      complaint: {
+        select: {
+          isHidden: true,
+          reporterId: true,
+          departmentId: true,
+          wardId: true,
+          assignedOfficerId: true,
+          assignedContractorId: true,
+        },
+      },
+    },
   });
 
   if (!media) {
     return new NextResponse("Not Found", { status: 404 });
   }
 
-  if (media.complaint?.isHidden) {
+  const requiresAuth = Boolean(media.isPrivate || media.complaint?.isHidden);
+  if (requiresAuth) {
     const user = await getCurrentUser();
-    if (!user || (user.role !== "PLATFORM_ADMIN" && user.id !== media.complaint.reporterId)) {
+    if (!user) {
+      return new NextResponse("Unauthorized", { status: 401 });
+    }
+    const isOwner = user.id === media.uploadedById || user.id === media.complaint?.reporterId;
+    let hasOfficialAccess = user.role === "PLATFORM_ADMIN";
+    if (!hasOfficialAccess && !media.complaint?.isHidden && media.complaint) {
+      try {
+        assertJurisdiction(user, media.complaint);
+        hasOfficialAccess = true;
+      } catch {
+        hasOfficialAccess = false;
+      }
+    }
+    if (!isOwner && !hasOfficialAccess) {
       return new NextResponse("Forbidden", { status: 403 });
     }
   }
 
-  if (media.storageKey.startsWith("https://")) {
+  if (!requiresAuth && media.storageKey.startsWith("https://")) {
     return NextResponse.redirect(media.storageKey, {
       status: 307,
       headers: {
@@ -44,7 +69,7 @@ export async function GET(
       "Content-Type": media.mimeType,
       "Content-Length": String(buffer.byteLength),
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "public, max-age=86400",
+      "Cache-Control": requiresAuth ? "private, no-store" : "public, max-age=86400",
     },
   });
 }

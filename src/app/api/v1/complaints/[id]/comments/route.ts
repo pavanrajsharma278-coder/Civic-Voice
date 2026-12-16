@@ -39,7 +39,7 @@ export async function POST(
     const user = await requireAuth();
     const { id } = await context.params;
 
-    const rl = checkRateLimit(`comment:${user.id}`, 20, 10 * 60 * 1000);
+    const rl = await checkRateLimit(`comment:${user.id}`, 20, 10 * 60 * 1000);
     if (!rl.allowed) return fail("Comment rate limit exceeded.", 429);
 
     const parsed = commentCreateSchema.parse(await req.json());

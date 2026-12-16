@@ -3,6 +3,7 @@ import {
   generateNumericOtp,
   hashOtp,
   hashPassword,
+  hashToken,
   safeCompareHex,
   verifyPassword,
 } from "@/server/security/crypto";
@@ -28,6 +29,18 @@ describe("Civic Voice Core Security & Domain Engines", () => {
     const wrong = hashOtp("000000", "citizen@civicvoice.local", "LOGIN");
     expect(safeCompareHex(h1, h2)).toBe(true);
     expect(safeCompareHex(h1, wrong)).toBe(false);
+  });
+
+  it("refuses fallback secrets when NODE_ENV is production", () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.SESSION_SECRET;
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    process.env.SESSION_SECRET = "";
+
+    expect(() => hashToken("abc")).toThrow(/SESSION_SECRET/);
+
+    (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+    process.env.SESSION_SECRET = prevSecret;
   });
 
   it("validates file magic bytes and rejects spoofed extensions", () => {

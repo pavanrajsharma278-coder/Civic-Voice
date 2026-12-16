@@ -17,6 +17,9 @@ export const createComplaintSchema = z.object({
   wardId: z.string().trim().optional(),
   linkedClusterId: z.string().trim().optional(),
   mediaIds: z.array(z.string().trim()).max(8).default([]),
+  acceptPrivacyPolicy: z.literal(true, {
+    errorMap: () => ({ message: "Please confirm the grievance privacy & consent notice." }),
+  }),
 });
 
 export const transitionComplaintSchema = z.object({

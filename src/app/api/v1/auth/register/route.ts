@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { getEnv } from "@/lib/env";
 import { prisma } from "@/server/db/prisma";
 import { registerSchema } from "@/lib/validators/auth";
 import { hashPassword } from "@/server/security/crypto";
@@ -39,6 +40,7 @@ export async function POST(req: NextRequest) {
       parsed.displayName?.trim() ||
       parsed.fullName.trim().split(/\s+/)[0];
 
+    const env = getEnv();
     const user = await prisma.user.create({
       data: {
         fullName: parsed.fullName,
@@ -50,6 +52,8 @@ export async function POST(req: NextRequest) {
         cityId: city.id,
         emailVerifiedAt: parsed.channel === "EMAIL" ? new Date() : null,
         phoneVerifiedAt: parsed.channel === "SMS" ? new Date() : null,
+        consentAcceptedAt: new Date(),
+        consentVersion: env.privacyPolicyVersion,
         notificationPreference: {
           create: {
             inAppEnabled: true,

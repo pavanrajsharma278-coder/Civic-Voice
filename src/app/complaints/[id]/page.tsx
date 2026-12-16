@@ -94,6 +94,7 @@ type ComplaintDetailPayload = {
       stage: string;
       mimeType: string;
       originalFilename: string;
+      isPrivate?: boolean;
       url: string;
     }>;
     statusHistory: Array<{
@@ -169,6 +170,9 @@ export default function ComplaintDetailPage() {
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportReason, setReportReason] = useState("SPAM");
   const [reportDetails, setReportDetails] = useState("");
+  const [evidenceUploading, setEvidenceUploading] = useState(false);
+  const [evidenceNote, setEvidenceNote] = useState("");
+  const [evidencePrivate, setEvidencePrivate] = useState(false);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -227,6 +231,41 @@ export default function ComplaintDetailPage() {
     } else {
       const err = await res.json();
       pushToast(err.error ?? "Failed to post comment.", "error");
+    }
+  };
+
+  const handleFollowUpEvidence = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !data) return;
+    setEvidenceUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      if (evidencePrivate) fd.append("isPrivate", "true");
+      const upRes = await fetch("/api/v1/media/upload", { method: "POST", body: fd });
+      const upJson = await upRes.json().catch(() => null);
+      if (!upRes.ok || !upJson) {
+        pushToast(upJson?.error ?? "Failed to upload evidence.", "error");
+        return;
+      }
+      const evRes = await fetch(`/api/v1/complaints/${data.complaint.id}/evidence`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mediaIds: [upJson.data.media.id],
+          note: evidenceNote.trim() || undefined,
+        }),
+      });
+      const evJson = await evRes.json().catch(() => null);
+      if (!evRes.ok) {
+        pushToast(evJson?.error ?? "Could not attach evidence.", "error");
+        return;
+      }
+      setEvidenceNote("");
+      pushToast("Follow-up evidence attached to complaint.", "success");
+      await loadDetail();
+    } finally {
+      setEvidenceUploading(false);
     }
   };
 
@@ -387,37 +426,74 @@ export default function ComplaintDetailPage() {
       {/* Main Two-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 space-y-6">
-          {/* Evidence Media */}
-          {c.media.length > 0 && (
+          {/* Evidence Media & Follow-Up Upload */}
+          {(c.media.length > 0 || c.isViewerReporter || (user && user.role !== "CITIZEN")) && (
             <div className="glass-panel rounded-3xl p-6 space-y-4">
               <h2 className="font-display font-bold text-lg">Photographic & Video Evidence</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {c.media.map((m) => (
-                  <div
-                    key={m.id}
-                    className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900"
-                  >
-                    {m.mimeType.startsWith("video/") ? (
-                      <video src={m.url} controls className="w-full h-48 object-cover" />
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={m.url}
-                        alt={m.originalFilename}
-                        className="w-full h-48 object-cover"
-                      />
-                    )}
-                    <div className="px-3 py-2 flex items-center justify-between text-[11px]">
-                      <span className="font-semibold uppercase text-civic-600 dark:text-civic-400">
-                        {m.stage.replaceAll("_", " ")}
-                      </span>
-                      <span className="text-slate-500 truncate max-w-[150px]">
-                        {m.originalFilename}
-                      </span>
+              {c.media.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {c.media.map((m) => (
+                    <div
+                      key={m.id}
+                      className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900"
+                    >
+                      {m.mimeType.startsWith("video/") ? (
+                        <video src={m.url} controls className="w-full h-48 object-cover" />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={m.url}
+                          alt={m.originalFilename}
+                          className="w-full h-48 object-cover"
+                        />
+                      )}
+                      <div className="px-3 py-2 flex items-center justify-between text-[11px] gap-2">
+                        <span className="font-semibold uppercase text-civic-600 dark:text-civic-400">
+                          {m.stage.replaceAll("_", " ")}
+                          {m.isPrivate ? " • PRIVATE" : ""}
+                        </span>
+                        <span className="text-slate-500 truncate max-w-[150px]">
+                          {m.originalFilename}
+                        </span>
+                      </div>
                     </div>
+                  ))}
+                </div>
+              )}
+
+              {(c.isViewerReporter || (user && user.role !== "CITIZEN")) && (
+                <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-2.5 text-xs">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300">
+                    Add Follow-Up Photo or Video Evidence
                   </div>
-                ))}
-              </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      value={evidenceNote}
+                      onChange={(e) => setEvidenceNote(e.target.value)}
+                      placeholder="Optional note about this update..."
+                      className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                    />
+                    <label className="px-4 py-2 rounded-xl bg-civic-600 text-white font-semibold cursor-pointer text-center shrink-0">
+                      {evidenceUploading ? "Uploading..." : "Attach Photo / Video"}
+                      <input
+                        type="file"
+                        disabled={evidenceUploading}
+                        accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+                        onChange={handleFollowUpEvidence}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-500 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={evidencePrivate}
+                      onChange={(e) => setEvidencePrivate(e.target.checked)}
+                    />
+                    Mark as Private Personal Evidence (restricted to reporter &amp; officials)
+                  </label>
+                </div>
+              )}
             </div>
           )}
 

@@ -144,11 +144,14 @@ model User {
   phone           String?   @unique
   passwordHash    String?
   role            UserRole  @default(CITIZEN)
-  isActive        Boolean   @default(true)
-  isDemo          Boolean   @default(false)
-  emailVerifiedAt DateTime?
-  phoneVerifiedAt DateTime?
-  cityId          String
+  isActive          Boolean   @default(true)
+  isDemo            Boolean   @default(false)
+  emailVerifiedAt   DateTime?
+  phoneVerifiedAt   DateTime?
+  consentAcceptedAt DateTime?
+  consentVersion    String?
+  deletedAt         DateTime?
+  cityId            String
   city            City      @relation(fields: [cityId], references: [id])
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -468,6 +471,7 @@ model ComplaintMedia {
   fileSizeBytes    Int
   storageKey       String     @unique
   originalFilename String
+  isPrivate        Boolean    @default(false)
   createdAt        DateTime   @default(now())
 
   @@index([complaintId, stage])
@@ -571,8 +575,12 @@ model Notification {
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   complaintId String?
   complaint   Complaint? @relation(fields: [complaintId], references: [id], onDelete: Cascade)
-  type        String
-  title       String
+  type              String
+  channel           String     @default("IN_APP")
+  deliveryStatus    String     @default("SENT")
+  providerMessageId String?
+  errorMessage      String?
+  title             String
   body        String
   isRead      Boolean    @default(false)
   readAt      DateTime?
@@ -588,15 +596,20 @@ model DispatchRecord {
   departmentId        String
   department          Department      @relation(fields: [departmentId], references: [id])
   channel             DispatchChannel
+  forwardingMethod    String          @default("INTERNAL_QUEUE")
   status              DispatchStatus  @default(PENDING)
   attemptCount        Int             @default(0)
   maxAttempts         Int             @default(5)
   nextRetryAt         DateTime?
   payloadSnapshot     Json
+  preparedPayloadText String?
   providerResponse    String?
   externalReferenceId String?
+  manualSubmittedById String?
+  manualSubmittedAt   DateTime?
   deliveredAt         DateTime?
   acknowledgedAt      DateTime?
+  acknowledgementNote String?
   lastError           String?
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
@@ -619,4 +632,13 @@ model AuditLog {
 
   @@index([entityType, entityId, createdAt])
   @@index([actorId, createdAt])
+}
+
+model RateLimitBucket {
+  key       String   @id
+  count     Int      @default(1)
+  resetAt   DateTime
+  updatedAt DateTime @updatedAt
+
+  @@index([resetAt])
 }

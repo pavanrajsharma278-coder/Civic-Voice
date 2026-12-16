@@ -53,10 +53,12 @@ export default function SubmitComplaintPage() {
   const [linkedClusterId, setLinkedClusterId] = useState<string | undefined>(undefined);
 
   const [uploadedMedia, setUploadedMedia] = useState<
-    Array<{ id: string; url: string; originalFilename: string; mimeType: string }>
+    Array<{ id: string; url: string; originalFilename: string; mimeType: string; isPrivate?: boolean }>
   >([]);
+  const [uploadPrivate, setUploadPrivate] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [acceptPrivacyPolicy, setAcceptPrivacyPolicy] = useState(false);
 
   const activeCategory =
     COMPLAINT_CATEGORIES.find((c) => c.slug === categorySlug) ?? COMPLAINT_CATEGORIES[0];
@@ -127,6 +129,7 @@ export default function SubmitComplaintPage() {
       for (const file of Array.from(files)) {
         const fd = new FormData();
         fd.append("file", file);
+        if (uploadPrivate) fd.append("isPrivate", "true");
         const res = await fetch("/api/v1/media/upload", {
           method: "POST",
           body: fd,
@@ -148,6 +151,7 @@ export default function SubmitComplaintPage() {
               url: json.data.url,
               originalFilename: json.data.media.originalFilename,
               mimeType: json.data.media.mimeType,
+              isPrivate: Boolean(json.data.media.isPrivate),
             },
           ]);
         }
@@ -182,6 +186,7 @@ export default function SubmitComplaintPage() {
           landmark,
           linkedClusterId,
           mediaIds: uploadedMedia.map((m) => m.id),
+          acceptPrivacyPolicy,
         }),
       });
       const json = await res.json();
@@ -584,6 +589,17 @@ export default function SubmitComplaintPage() {
               </p>
             </div>
 
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={uploadPrivate}
+                onChange={(e) => setUploadPrivate(e.target.checked)}
+              />
+              <span>
+                Mark uploaded files as <strong>Private Personal Evidence</strong> (encrypted &amp; restricted to you and assigned officials)
+              </span>
+            </label>
+
             <label className="block border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center cursor-pointer hover:border-civic-500 transition-colors">
               <Upload className="w-7 h-7 text-civic-500 mx-auto mb-2" />
               <div className="text-sm font-semibold">
@@ -639,6 +655,22 @@ export default function SubmitComplaintPage() {
               )}
             </div>
 
+            <label className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-800">
+              <input
+                type="checkbox"
+                checked={acceptPrivacyPolicy}
+                onChange={(e) => setAcceptPrivacyPolicy(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                I confirm this grievance report is truthful and agree to the{" "}
+                <Link href="/privacy" target="_blank" className="text-civic-600 font-semibold hover:underline">
+                  Civic Voice Privacy Policy
+                </Link>{" "}
+                (only my public display name, issue location, and non-private evidence appear publicly).
+              </span>
+            </label>
+
             <div className="flex justify-between">
               <button
                 type="button"
@@ -649,7 +681,7 @@ export default function SubmitComplaintPage() {
               </button>
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || !acceptPrivacyPolicy}
                 onClick={handleFinalSubmit}
                 className="px-6 py-3 rounded-xl bg-gradient-to-r from-civic-600 to-indigo-600 text-white text-sm font-semibold shadow-glow disabled:opacity-50 inline-flex items-center gap-2"
               >

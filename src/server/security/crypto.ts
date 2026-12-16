@@ -24,16 +24,22 @@ export function verifyPassword(password: string, storedHash: string): Promise<bo
   });
 }
 
+function requireSigningSecret(secret: string, name: string, devFallback: string): string {
+  if (secret && secret.trim().length > 0) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(`${name} must be configured in production.`);
+  }
+  return devFallback;
+}
+
 export function generateSessionToken(): string {
   return crypto.randomBytes(32).toString("hex");
 }
 
 export function hashToken(token: string): string {
   const { sessionSecret } = getEnv();
-  return crypto
-    .createHmac("sha256", sessionSecret || "fallback-dev-secret")
-    .update(token)
-    .digest("hex");
+  const key = requireSigningSecret(sessionSecret, "SESSION_SECRET", "fallback-dev-secret");
+  return crypto.createHmac("sha256", key).update(token).digest("hex");
 }
 
 export function generateNumericOtp(): string {
@@ -42,8 +48,9 @@ export function generateNumericOtp(): string {
 
 export function hashOtp(code: string, identifier: string, purpose: string): string {
   const { otpSecret } = getEnv();
+  const key = requireSigningSecret(otpSecret, "OTP_SECRET", "fallback-otp-secret");
   return crypto
-    .createHmac("sha256", otpSecret || "fallback-otp-secret")
+    .createHmac("sha256", key)
     .update(`${code}:${identifier.toLowerCase()}:${purpose}`)
     .digest("hex");
 }
@@ -58,11 +65,8 @@ export function safeCompareHex(a: string, b: string): boolean {
 export function hashIp(ip: string | null | undefined): string | null {
   if (!ip) return null;
   const { sessionSecret } = getEnv();
-  return crypto
-    .createHmac("sha256", sessionSecret || "ip-salt")
-    .update(ip)
-    .digest("hex")
-    .slice(0, 24);
+  const key = requireSigningSecret(sessionSecret, "SESSION_SECRET", "ip-salt");
+  return crypto.createHmac("sha256", key).update(ip).digest("hex").slice(0, 24);
 }
 
 export function signWebhookPayload(payload: string, secret: string): string {

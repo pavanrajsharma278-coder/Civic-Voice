@@ -30,6 +30,9 @@ export const registerSchema = z.object({
   channel: otpChannelEnum,
   otpCode: z.string().trim().regex(/^\d{6}$/, "6-digit OTP is required"),
   password: z.string().min(8, "Password must be at least 8 characters").max(128).optional(),
+  acceptPrivacyPolicy: z.literal(true, {
+    errorMap: () => ({ message: "You must accept the Privacy Policy to register." }),
+  }),
 });
 
 export const loginPasswordSchema = z.object({

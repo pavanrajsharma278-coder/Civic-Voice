@@ -8,12 +8,12 @@ export async function GET() {
     const user = await requireAuth();
     const [notifications, unreadCount] = await Promise.all([
       prisma.notification.findMany({
-        where: { userId: user.id },
+        where: { userId: user.id, channel: "IN_APP" },
         orderBy: { createdAt: "desc" },
         take: 40,
       }),
       prisma.notification.count({
-        where: { userId: user.id, isRead: false },
+        where: { userId: user.id, channel: "IN_APP", isRead: false },
       }),
     ]);
     return ok({ notifications, unreadCount });
@@ -30,18 +30,18 @@ export async function PATCH(req: NextRequest) {
 
     if (body.markAll) {
       await prisma.notification.updateMany({
-        where: { userId: user.id, isRead: false },
+        where: { userId: user.id, channel: "IN_APP", isRead: false },
         data: { isRead: true, readAt: new Date() },
       });
     } else if (typeof body.id === "string") {
       await prisma.notification.updateMany({
-        where: { id: body.id, userId: user.id },
+        where: { id: body.id, userId: user.id, channel: "IN_APP" },
         data: { isRead: true, readAt: new Date() },
       });
     }
 
     const unreadCount = await prisma.notification.count({
-      where: { userId: user.id, isRead: false },
+      where: { userId: user.id, channel: "IN_APP", isRead: false },
     });
     return ok({ unreadCount });
   } catch (err) {

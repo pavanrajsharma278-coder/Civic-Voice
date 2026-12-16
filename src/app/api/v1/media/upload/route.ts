@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
     if (!assertSameOrigin(req)) return fail("Invalid request origin.", 403);
     const user = await requireAuth();
 
-    const rl = checkRateLimit(`media:upload:${user.id}`, 30, 10 * 60 * 1000);
+    const rl = await checkRateLimit(`media:upload:${user.id}`, 30, 10 * 60 * 1000);
     if (!rl.allowed) return fail("Upload rate limit exceeded. Try again shortly.", 429);
 
     const formData = await req.formData();
@@ -18,11 +18,12 @@ export async function POST(req: NextRequest) {
     if (!(file instanceof File)) {
       return fail("No file uploaded.", 400);
     }
+    const isPrivate = formData.get("isPrivate") === "true";
 
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
-    const saved = await saveValidatedUpload(buffer, file.name);
+    const saved = await saveValidatedUpload(buffer, file.name, { isPrivate });
     const media = await prisma.complaintMedia.create({
       data: {
         uploadedById: user.id,
@@ -30,12 +31,14 @@ export async function POST(req: NextRequest) {
         fileSizeBytes: saved.fileSizeBytes,
         storageKey: saved.storageKey,
         originalFilename: saved.originalFilename,
+        isPrivate: saved.isPrivate,
       },
       select: {
         id: true,
         mimeType: true,
         fileSizeBytes: true,
         originalFilename: true,
+        isPrivate: true,
         createdAt: true,
       },
     });

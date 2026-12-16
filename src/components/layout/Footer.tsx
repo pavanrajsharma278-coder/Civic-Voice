@@ -26,6 +26,7 @@ export function Footer() {
             <li><Link href="/map" className="hover:text-civic-600">Bengaluru GIS Map</Link></li>
             <li><Link href="/submit" className="hover:text-civic-600">Submit Grievance</Link></li>
             <li><Link href="/analytics" className="hover:text-civic-600">Accountability Analytics</Link></li>
+            <li><Link href="/privacy" className="hover:text-civic-600">Privacy Policy &amp; Consent</Link></li>
           </ul>
         </div>
 

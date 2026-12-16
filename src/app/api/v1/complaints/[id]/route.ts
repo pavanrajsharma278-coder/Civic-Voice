@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/server/db/prisma";
-import { getCurrentUser } from "@/server/security/session";
+import { assertJurisdiction, getCurrentUser } from "@/server/security/session";
 import { calculateCommunityVoiceIndex } from "@/server/services/cvi";
 import { findSimilarComplaints } from "@/server/services/matching";
 import { fail, handleApiError, ok } from "@/server/security/api-helpers";
@@ -65,6 +65,8 @@ export async function GET(
             mimeType: true,
             fileSizeBytes: true,
             originalFilename: true,
+            isPrivate: true,
+            uploadedById: true,
             createdAt: true,
           },
         },
@@ -165,6 +167,35 @@ export async function GET(
 
     const latestDispatch = complaint.dispatchRecords[0] ?? null;
 
+    let hasOfficialMediaAccess = currentUser?.role === "PLATFORM_ADMIN";
+    if (!hasOfficialMediaAccess && currentUser && currentUser.role !== "CITIZEN") {
+      try {
+        assertJurisdiction(currentUser, complaint);
+        hasOfficialMediaAccess = true;
+      } catch {
+        hasOfficialMediaAccess = false;
+      }
+    }
+
+    const visibleMedia = complaint.media
+      .filter(
+        (m) =>
+          !m.isPrivate ||
+          currentUser?.id === complaint.reporterId ||
+          currentUser?.id === m.uploadedById ||
+          hasOfficialMediaAccess
+      )
+      .map((m) => ({
+        id: m.id,
+        stage: m.stage,
+        mimeType: m.mimeType,
+        fileSizeBytes: m.fileSizeBytes,
+        originalFilename: m.originalFilename,
+        isPrivate: m.isPrivate,
+        createdAt: m.createdAt,
+        url: `/api/v1/media/${m.id}`,
+      }));
+
     return ok({
       complaint: {
         ...complaint,
@@ -173,10 +204,7 @@ export async function GET(
         supports: undefined,
         reporterId: undefined,
         reporter: { displayName: complaint.reporter.displayName },
-        media: complaint.media.map((m) => ({
-          ...m,
-          url: `/api/v1/media/${m.id}`,
-        })),
+        media: visibleMedia,
       },
       slaPolicy,
       cviBreakdown,

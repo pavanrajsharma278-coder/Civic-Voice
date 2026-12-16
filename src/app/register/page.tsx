@@ -17,6 +17,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
+  const [acceptPrivacyPolicy, setAcceptPrivacyPolicy] = useState(false);
   const [devBanner, setDevBanner] = useState<{ notice: string; code?: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -57,6 +58,7 @@ export default function RegisterPage() {
           identifier,
           channel,
           otpCode,
+          acceptPrivacyPolicy,
           ...(password ? { password } : {}),
         }),
       });
@@ -188,9 +190,26 @@ export default function RegisterPage() {
             />
           </div>
 
+          <label className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              required
+              checked={acceptPrivacyPolicy}
+              onChange={(e) => setAcceptPrivacyPolicy(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              I agree to the{" "}
+              <Link href="/privacy" target="_blank" className="text-civic-600 font-semibold hover:underline">
+                Civic Voice Privacy Policy
+              </Link>{" "}
+              and consent to storing my verification contact for grievance tracking alerts.
+            </span>
+          </label>
+
           <button
             type="submit"
-            disabled={loading || !otpSent}
+            disabled={loading || !otpSent || !acceptPrivacyPolicy}
             className="w-full py-3 rounded-xl bg-gradient-to-r from-civic-600 to-indigo-600 text-white font-semibold text-sm shadow-glow disabled:opacity-50"
           >
             {loading ? "Creating Account..." : "Complete Registration"}

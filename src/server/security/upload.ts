@@ -10,6 +10,40 @@ export type DetectedFileType = {
   kind: "image" | "video";
 };
 
+function getMediaEncryptionKey(): Buffer {
+  const { sessionSecret } = getEnv();
+  const secret =
+    sessionSecret ||
+    (process.env.NODE_ENV === "production"
+      ? (() => {
+          throw new Error("SESSION_SECRET must be configured for private media encryption.");
+        })()
+      : "civic-voice-dev-media-key");
+  return crypto.createHash("sha256").update(`private-media:${secret}`).digest();
+}
+
+function encryptMediaBuffer(plain: Buffer): Buffer {
+  const key = getMediaEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, encrypted]);
+}
+
+function decryptMediaBuffer(payload: Buffer): Buffer {
+  if (payload.length < 28) {
+    throw new Error("Invalid encrypted media payload.");
+  }
+  const key = getMediaEncryptionKey();
+  const iv = payload.subarray(0, 12);
+  const tag = payload.subarray(12, 28);
+  const ciphertext = payload.subarray(28);
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
 export function detectMagicBytes(buffer: Buffer): DetectedFileType | null {
   if (buffer.length < 12) return null;
 
@@ -54,7 +88,11 @@ export function detectMagicBytes(buffer: Buffer): DetectedFileType | null {
   return null;
 }
 
-export async function saveValidatedUpload(buffer: Buffer, originalName: string) {
+export async function saveValidatedUpload(
+  buffer: Buffer,
+  originalName: string,
+  options?: { isPrivate?: boolean }
+) {
   const env = getEnv();
   const detected = detectMagicBytes(buffer);
   if (!detected) {
@@ -71,7 +109,11 @@ export async function saveValidatedUpload(buffer: Buffer, originalName: string) 
     );
   }
 
-  const filenameKey = `${crypto.randomUUID()}.${detected.extension}`;
+  const isPrivate = Boolean(options?.isPrivate);
+  const payloadToStore = isPrivate ? encryptMediaBuffer(buffer) : buffer;
+  const filenameKey = isPrivate
+    ? `${crypto.randomUUID()}.enc`
+    : `${crypto.randomUUID()}.${detected.extension}`;
 
   if (env.storageDriver === "vercel-blob" || env.blobToken) {
     if (!env.blobToken) {
@@ -79,16 +121,21 @@ export async function saveValidatedUpload(buffer: Buffer, originalName: string) 
         "Vercel Blob storage is selected but BLOB_READ_WRITE_TOKEN is not configured."
       );
     }
-    const blob = await put(`uploads/${filenameKey}`, buffer, {
-      access: "public",
-      contentType: detected.mimeType,
-      token: env.blobToken,
-    });
+    const blob = await put(
+      `${isPrivate ? "private" : "uploads"}/${filenameKey}`,
+      payloadToStore,
+      {
+        access: "public",
+        contentType: isPrivate ? "application/octet-stream" : detected.mimeType,
+        token: env.blobToken,
+      }
+    );
     return {
-      storageKey: blob.url,
+      storageKey: isPrivate ? `enc:${blob.url}` : blob.url,
       mimeType: detected.mimeType,
       fileSizeBytes: buffer.byteLength,
       originalFilename: path.basename(originalName).slice(0, 120),
+      isPrivate,
     };
   }
 
@@ -100,41 +147,48 @@ export async function saveValidatedUpload(buffer: Buffer, originalName: string) 
 
   const baseDir = path.resolve(process.cwd(), env.localUploadDir);
   await fs.mkdir(baseDir, { recursive: true });
-  await fs.writeFile(path.join(baseDir, filenameKey), buffer);
+  await fs.writeFile(path.join(baseDir, filenameKey), payloadToStore);
 
   return {
-    storageKey: filenameKey,
+    storageKey: isPrivate ? `enc:${filenameKey}` : filenameKey,
     mimeType: detected.mimeType,
     fileSizeBytes: buffer.byteLength,
     originalFilename: path.basename(originalName).slice(0, 120),
+    isPrivate,
   };
 }
 
 export async function readStoredMedia(storageKey: string): Promise<Buffer | null> {
-  if (storageKey.startsWith("https://")) {
+  const isEncrypted = storageKey.startsWith("enc:");
+  const rawKey = isEncrypted ? storageKey.slice(4) : storageKey;
+
+  let rawBuffer: Buffer | null = null;
+  if (rawKey.startsWith("https://")) {
     try {
-      const res = await fetch(storageKey);
+      const res = await fetch(rawKey);
       if (!res.ok) return null;
-      return Buffer.from(await res.arrayBuffer());
+      rawBuffer = Buffer.from(await res.arrayBuffer());
     } catch {
       return null;
     }
-  }
+  } else {
+    const safeKey = path.basename(rawKey);
+    if (safeKey !== rawKey) return null;
+    const env = getEnv();
 
-  const safeKey = path.basename(storageKey);
-  if (safeKey !== storageKey) return null;
-  const env = getEnv();
-
-  const uploadPath = path.resolve(process.cwd(), env.localUploadDir, safeKey);
-  try {
-    return await fs.readFile(uploadPath);
-  } catch {
-    // Also check seeded demo assets directory
-    const demoPath = path.resolve(process.cwd(), "storage", "demo", safeKey);
+    const uploadPath = path.resolve(process.cwd(), env.localUploadDir, safeKey);
     try {
-      return await fs.readFile(demoPath);
+      rawBuffer = await fs.readFile(uploadPath);
     } catch {
-      return null;
+      const demoPath = path.resolve(process.cwd(), "storage", "demo", safeKey);
+      try {
+        rawBuffer = await fs.readFile(demoPath);
+      } catch {
+        return null;
+      }
     }
   }
+
+  if (!rawBuffer) return null;
+  return isEncrypted ? decryptMediaBuffer(rawBuffer) : rawBuffer;
 }

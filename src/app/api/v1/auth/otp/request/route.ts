@@ -28,12 +28,12 @@ export async function POST(req: NextRequest) {
     }
 
     const ip = await getClientIp(req);
-    const ipLimit = checkRateLimit(`otp:req:ip:${ip}`, 20, 15 * 60 * 1000);
+    const ipLimit = await checkRateLimit(`otp:req:ip:${ip}`, 20, 15 * 60 * 1000);
     if (!ipLimit.allowed) {
       return fail(`Too many OTP requests. Retry in ${ipLimit.retryAfterSeconds}s.`, 429);
     }
 
-    const idLimit = checkRateLimit(`otp:req:id:${identifier}`, 5, 10 * 60 * 1000);
+    const idLimit = await checkRateLimit(`otp:req:id:${identifier}`, 5, 10 * 60 * 1000);
     if (!idLimit.allowed) {
       return fail(`Please wait ${idLimit.retryAfterSeconds}s before requesting another OTP.`, 429);
     }

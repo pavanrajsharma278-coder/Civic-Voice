@@ -5,8 +5,9 @@ import { handleApiError, ok } from "@/server/security/api-helpers";
 
 export async function GET() {
   try {
-    await requireRole(["PLATFORM_ADMIN", "DEPARTMENT_ADMIN"]);
+    const actor = await requireRole(["PLATFORM_ADMIN", "DEPARTMENT_ADMIN"]);
     const env = getEnv();
+    const isMasterAdmin = actor.role === "PLATFORM_ADMIN";
 
     const [
       users,
@@ -20,14 +21,22 @@ export async function GET() {
       auditLogs,
     ] = await Promise.all([
       prisma.user.findMany({
+        where: isMasterAdmin
+          ? undefined
+          : {
+              role: { in: ["OFFICER", "DEPARTMENT_ADMIN"] },
+              officerProfile: actor.officerProfile
+                ? { departmentId: actor.officerProfile.departmentId }
+                : undefined,
+            },
         orderBy: { createdAt: "desc" },
         take: 100,
         select: {
           id: true,
           fullName: true,
           displayName: true,
-          email: true,
-          phone: true,
+          email: isMasterAdmin,
+          phone: isMasterAdmin,
           role: true,
           isActive: true,
           isDemo: true,
@@ -58,6 +67,10 @@ export async function GET() {
         },
       }),
       prisma.dispatchRecord.findMany({
+        where:
+          isMasterAdmin || !actor.officerProfile
+            ? undefined
+            : { departmentId: actor.officerProfile.departmentId },
         orderBy: { createdAt: "desc" },
         take: 50,
         include: {
@@ -87,6 +100,7 @@ export async function GET() {
       integrations: {
         resendConfigured: env.resendConfigured,
         twilioConfigured: env.twilioConfigured,
+        msg91Configured: env.msg91Configured,
         devOtpMode: env.devOtpMode,
         storageDriver: env.storageDriver,
       },

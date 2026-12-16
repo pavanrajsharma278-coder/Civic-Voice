@@ -14,7 +14,7 @@ export async function POST(
     const user = await requireAuth();
     const { id } = await context.params;
 
-    const rl = checkRateLimit(`report:${user.id}`, 10, 15 * 60 * 1000);
+    const rl = await checkRateLimit(`report:${user.id}`, 10, 15 * 60 * 1000);
     if (!rl.allowed) return fail("Too many reports submitted.", 429);
 
     const parsed = moderationReportSchema.parse(await req.json());

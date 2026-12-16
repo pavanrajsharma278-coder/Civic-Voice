@@ -35,9 +35,13 @@ type AdminOverview = {
   dispatchRecords: Array<{
     id: string;
     channel: string;
+    forwardingMethod?: string;
     status: string;
     attemptCount: number;
     providerResponse: string | null;
+    externalReferenceId?: string | null;
+    preparedPayloadText?: string | null;
+    acknowledgementNote?: string | null;
     complaint: { complaintCode: string; title: string };
     department: { name: string; code: string };
   }>;
@@ -52,6 +56,7 @@ type AdminOverview = {
   integrations: {
     resendConfigured: boolean;
     twilioConfigured: boolean;
+    msg91Configured?: boolean;
     devOtpMode: boolean;
     storageDriver: string;
   };
@@ -61,6 +66,10 @@ export default function AdminConsolePage() {
   const { user, authLoading, pushToast } = useApp();
   const [tab, setTab] = useState<"sla" | "users" | "dispatch" | "moderation" | "audit">("sla");
   const [data, setData] = useState<AdminOverview | null>(null);
+  const [expandedPacketId, setExpandedPacketId] = useState<string | null>(null);
+  const [refMap, setRefMap] = useState<Record<string, string>>({});
+  const [portalMap, setPortalMap] = useState<Record<string, string>>({});
+  const [ackNoteMap, setAckNoteMap] = useState<Record<string, string>>({});
 
   const loadOverview = useCallback(async () => {
     const res = await fetch("/api/v1/admin/overview", { cache: "no-store" });
@@ -117,11 +126,60 @@ export default function AdminConsolePage() {
     const res = await fetch("/api/v1/admin/dispatch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(dispatchId ? { dispatchId } : {}),
+      body: JSON.stringify(dispatchId ? { action: "RETRY", dispatchId } : { action: "RETRY" }),
     });
     if (res.ok) {
       pushToast("Dispatch queue processed.", "success");
       loadOverview();
+    }
+  };
+
+  const recordManualForward = async (dispatchId: string) => {
+    const externalReferenceId = (refMap[dispatchId] ?? "").trim();
+    const targetPortal = (portalMap[dispatchId] ?? "Namma Bengaluru (Sahaaya 2.0)").trim();
+    if (!externalReferenceId) {
+      pushToast("Enter the official government docket/reference ID first.", "error");
+      return;
+    }
+    const res = await fetch("/api/v1/admin/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "MANUAL_FORWARD",
+        dispatchId,
+        targetPortal,
+        externalReferenceId,
+      }),
+    });
+    const j = await res.json().catch(() => null);
+    if (res.ok) {
+      pushToast("Manual government forwarding recorded.", "success");
+      loadOverview();
+    } else {
+      pushToast(j?.error ?? "Failed to record forwarding.", "error");
+    }
+  };
+
+  const recordGovtAck = async (dispatchId: string) => {
+    const acknowledgementNote =
+      (ackNoteMap[dispatchId] ?? "").trim() ||
+      "Official department acknowledgement confirmed.";
+    const res = await fetch("/api/v1/admin/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "RECORD_ACKNOWLEDGEMENT",
+        dispatchId,
+        acknowledgementNote,
+        externalReferenceId: (refMap[dispatchId] ?? "").trim() || undefined,
+      }),
+    });
+    const j = await res.json().catch(() => null);
+    if (res.ok) {
+      pushToast("Department acknowledgement recorded.", "success");
+      loadOverview();
+    } else {
+      pushToast(j?.error ?? "Failed to record acknowledgement.", "error");
     }
   };
 
@@ -205,6 +263,10 @@ export default function AdminConsolePage() {
           <span>
             Twilio SMS:{" "}
             <strong>{data.integrations.twilioConfigured ? "Configured" : "Not Configured"}</strong>
+          </span>
+          <span>
+            MSG91 India SMS:{" "}
+            <strong>{data.integrations.msg91Configured ? "Configured" : "Not Configured"}</strong>
           </span>
           <span>
             Local Dev OTP Mode:{" "}
@@ -323,27 +385,127 @@ export default function AdminConsolePage() {
       )}
 
       {data && tab === "dispatch" && (
-        <div className="glass-panel rounded-3xl p-6 space-y-3">
+        <div className="glass-panel rounded-3xl p-6 space-y-4">
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs space-y-1.5">
+            <div className="font-bold text-amber-800 dark:text-amber-300">
+              Official Bengaluru &amp; Karnataka Grievance Channel Governance
+            </div>
+            <p className="text-slate-700 dark:text-slate-300">
+              Automated API forwarding to <strong>BBMP Namma Bengaluru / Sahaaya 2.0</strong> (1533),{" "}
+              <strong>Karnataka Janaspandana / iPGRS</strong> (1902), <strong>BWSSB CMS</strong> (1916),
+              or <strong>BESCOM</strong> (1912) requires formal institutional API credentials from the{" "}
+              <strong>Karnataka Centre for e-Governance (CeG)</strong> or agency IT division. Until
+              configured, copy the formatted grievance packet below, submit via the official portal,
+              and record the official docket reference ID.
+            </p>
+          </div>
+
           {data.dispatchRecords.map((d) => (
             <div
               key={d.id}
-              className="p-3.5 rounded-2xl bg-slate-100/70 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+              className="p-4 rounded-2xl bg-slate-100/70 dark:bg-slate-900/60 space-y-3 text-xs"
             >
-              <div>
-                <div className="font-mono font-bold text-civic-600">
-                  {d.complaint.complaintCode} → {d.department.code} ({d.channel})
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-mono font-bold text-civic-600">
+                    {d.complaint.complaintCode} → {d.department.code} ({d.forwardingMethod ?? d.channel})
+                  </div>
+                  <div className="text-slate-600 dark:text-slate-400">
+                    Status: <strong>{d.status}</strong> • Attempts: {d.attemptCount}
+                    {d.externalReferenceId ? ` • Govt Ref: ${d.externalReferenceId}` : ""}
+                  </div>
+                  {d.providerResponse && (
+                    <div className="text-slate-500 mt-0.5">{d.providerResponse}</div>
+                  )}
                 </div>
-                <div className="text-slate-600 dark:text-slate-400">
-                  Status: <strong>{d.status}</strong> • Attempts: {d.attemptCount} •{" "}
-                  {d.providerResponse}
+                <div className="flex flex-wrap gap-2">
+                  {d.preparedPayloadText && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedPacketId(expandedPacketId === d.id ? null : d.id)
+                      }
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-semibold"
+                    >
+                      {expandedPacketId === d.id ? "Hide Packet" : "View Official Packet"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => retryDispatch(d.id)}
+                    className="px-3 py-1.5 rounded-xl border border-civic-500 text-civic-600 font-semibold"
+                  >
+                    Retry Auto-Dispatch
+                  </button>
                 </div>
               </div>
-              <button
-                onClick={() => retryDispatch(d.id)}
-                className="px-3 py-1.5 rounded-xl border border-civic-500 text-civic-600 font-semibold"
-              >
-                Retry Dispatch
-              </button>
+
+              {expandedPacketId === d.id && d.preparedPayloadText && (
+                <div className="space-y-2">
+                  <pre className="p-3 rounded-xl bg-slate-950 text-slate-100 text-[11px] overflow-x-auto whitespace-pre-wrap">
+                    {d.preparedPayloadText}
+                  </pre>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(d.preparedPayloadText!);
+                      pushToast("Official grievance packet copied.", "success");
+                    }}
+                    className="px-3 py-1 rounded-lg bg-slate-800 text-white text-[11px] font-semibold"
+                  >
+                    Copy Packet to Clipboard
+                  </button>
+                </div>
+              )}
+
+              {d.status !== "ACKNOWLEDGED" && (
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                  <select
+                    value={portalMap[d.id] ?? "Namma Bengaluru (Sahaaya 2.0)"}
+                    onChange={(e) =>
+                      setPortalMap((m) => ({ ...m, [d.id]: e.target.value }))
+                    }
+                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                  >
+                    <option value="Namma Bengaluru (Sahaaya 2.0)">BBMP Sahaaya 2.0</option>
+                    <option value="Karnataka Janaspandana (iPGRS)">Karnataka iPGRS (1902)</option>
+                    <option value="BWSSB CMS">BWSSB CMS (1916)</option>
+                    <option value="BESCOM Mithra">BESCOM (1912)</option>
+                  </select>
+                  <input
+                    value={refMap[d.id] ?? d.externalReferenceId ?? ""}
+                    onChange={(e) =>
+                      setRefMap((m) => ({ ...m, [d.id]: e.target.value }))
+                    }
+                    placeholder="Govt Docket / Ref ID"
+                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                  />
+                  <input
+                    value={ackNoteMap[d.id] ?? ""}
+                    onChange={(e) =>
+                      setAckNoteMap((m) => ({ ...m, [d.id]: e.target.value }))
+                    }
+                    placeholder="Acknowledgement / forwarding note"
+                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => recordManualForward(d.id)}
+                      className="flex-1 px-2.5 py-1.5 rounded-xl bg-civic-600 text-white font-semibold"
+                    >
+                      Mark Forwarded
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => recordGovtAck(d.id)}
+                      className="flex-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold"
+                    >
+                      Acknowledge
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ))}
         </div>

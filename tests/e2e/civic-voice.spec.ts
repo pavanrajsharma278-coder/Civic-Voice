@@ -83,6 +83,7 @@ test.describe("Civic Voice Full-Stack End-to-End Verification", () => {
     await expect(page.getByText("Intelligent Similar Complaint Discovery")).toBeVisible();
     await page.getByRole("button", { name: /Continue to Evidence Upload/i }).click();
 
+    await page.getByLabel(/Civic Voice Privacy Policy/i).check();
     await page.getByRole("button", { name: /Submit Grievance/i }).click();
     await page.waitForURL("**/complaints/**");
 

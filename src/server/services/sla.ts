@@ -1,4 +1,5 @@
 import { prisma } from "@/server/db/prisma";
+import { notifyDepartmentOfficers, notifyUser } from "./notifications";
 
 export async function computeSlaDeadlines(
   cityId: string,
@@ -57,15 +58,17 @@ export async function sweepOverdueComplaints() {
         { AND: [{ acknowledgedAt: null }, { acknowledgementDueAt: { lt: now } }] },
       ],
     },
-    select: {
-      id: true,
-      complaintCode: true,
-      title: true,
-      isOverdue: true,
-      escalationLevel: true,
-      departmentId: true,
-      assignedOfficerId: true,
-    },
+      select: {
+        id: true,
+        complaintCode: true,
+        title: true,
+        reporterId: true,
+        wardId: true,
+        isOverdue: true,
+        escalationLevel: true,
+        departmentId: true,
+        assignedOfficerId: true,
+      },
   });
 
   let updatedCount = 0;
@@ -80,6 +83,25 @@ export async function sweepOverdueComplaints() {
         },
       });
       updatedCount += 1;
+
+      await notifyUser({
+        userId: item.reporterId,
+        complaintId: item.id,
+        type: "OVERDUE",
+        title: `SLA Target Exceeded (${item.complaintCode})`,
+        body: `Your grievance "${item.title}" has exceeded its indicative Civic Voice target window and has been flagged as OVERDUE.`,
+      });
+
+      if (item.departmentId) {
+        await notifyDepartmentOfficers({
+          departmentId: item.departmentId,
+          wardId: item.wardId,
+          complaintId: item.id,
+          type: "OVERDUE",
+          title: `Overdue Escalation: ${item.complaintCode}`,
+          body: `"${item.title}" requires immediate department review.`,
+        });
+      }
     }
   }
 

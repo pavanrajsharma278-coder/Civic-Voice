@@ -1,4 +1,5 @@
 import React from "react";
+import { getEnv } from "@/lib/env";
 import { prisma } from "@/server/db/prisma";
 import { getPublicAnalytics } from "@/server/services/analytics";
 import { getMarkerColor } from "@/lib/utils";
@@ -7,10 +8,13 @@ import { LandingClient } from "@/components/home/LandingClient";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
+  const includeDemo = getEnv().defaultIncludeDemo;
+  const baseWhere = includeDemo ? { isHidden: false } : { isHidden: false, isDemo: false };
+
   const [analytics, trendingRows, mapRows] = await Promise.all([
-    getPublicAnalytics({ includeDemo: true }),
+    getPublicAnalytics({ includeDemo }),
     prisma.complaint.findMany({
-      where: { isHidden: false },
+      where: baseWhere,
       orderBy: [{ voiceIndexScore: "desc" }, { supportCount: "desc" }],
       take: 6,
       include: {
@@ -21,7 +25,7 @@ export default async function HomePage() {
       },
     }),
     prisma.complaint.findMany({
-      where: { isHidden: false },
+      where: baseWhere,
       take: 150,
       orderBy: { voiceIndexScore: "desc" },
       select: {

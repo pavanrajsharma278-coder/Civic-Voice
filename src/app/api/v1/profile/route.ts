@@ -1,7 +1,13 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/server/db/prisma";
-import { assertSameOrigin, requireAuth } from "@/server/security/session";
+import {
+  assertSameOrigin,
+  getClientIp,
+  requireAuth,
+  revokeCurrentSession,
+} from "@/server/security/session";
+import { hashIp } from "@/server/security/crypto";
 import { fail, handleApiError, ok } from "@/server/security/api-helpers";
 
 const profilePatchSchema = z.object({
@@ -66,6 +72,49 @@ export async function PATCH(req: NextRequest) {
     }
 
     return ok({ updated: true });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    if (!assertSameOrigin(req)) return fail("Invalid request origin.", 403);
+    const authUser = await requireAuth();
+    const ip = await getClientIp(req);
+    const now = new Date();
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: authUser.id },
+        data: {
+          fullName: "Deleted Citizen",
+          displayName: "Deleted Citizen",
+          email: null,
+          phone: null,
+          passwordHash: null,
+          isActive: false,
+          deletedAt: now,
+        },
+      }),
+      prisma.session.updateMany({
+        where: { userId: authUser.id, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+      prisma.auditLog.create({
+        data: {
+          actorId: authUser.id,
+          actorRole: authUser.role,
+          action: "USER_ACCOUNT_ANONYMIZED",
+          entityType: "User",
+          entityId: authUser.id,
+          ipHash: hashIp(ip),
+        },
+      }),
+    ]);
+
+    await revokeCurrentSession();
+    return ok({ deleted: true });
   } catch (err) {
     return handleApiError(err);
   }

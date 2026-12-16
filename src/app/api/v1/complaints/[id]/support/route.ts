@@ -14,7 +14,7 @@ export async function POST(
     const user = await requireAuth();
     const { id } = await context.params;
 
-    const rl = checkRateLimit(`support:${user.id}`, 40, 5 * 60 * 1000);
+    const rl = await checkRateLimit(`support:${user.id}`, 40, 5 * 60 * 1000);
     if (!rl.allowed) return fail("Too many support toggles. Please slow down.", 429);
 
     const complaint = await prisma.complaint.findUnique({ where: { id } });

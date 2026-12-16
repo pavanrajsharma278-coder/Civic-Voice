@@ -30,7 +30,7 @@ function ExploreContent() {
   const [area, setArea] = useState("ALL");
   const [timeframe, setTimeframe] = useState("ALL");
   const [sort, setSort] = useState(searchParams.get("sort") ?? "trending");
-  const [includeDemo, setIncludeDemo] = useState(true);
+  const [includeDemo, setIncludeDemo] = useState(process.env.NODE_ENV !== "production");
   const [viewMode, setViewMode] = useState<"list" | "map">("list");
   const [page, setPage] = useState(1);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);

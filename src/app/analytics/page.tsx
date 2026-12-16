@@ -51,7 +51,7 @@ const CHART_COLORS = ["#3b6bf6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#0
 
 export default function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsPayload | null>(null);
-  const [includeDemo, setIncludeDemo] = useState(true);
+  const [includeDemo, setIncludeDemo] = useState(process.env.NODE_ENV !== "production");
 
   useEffect(() => {
     const load = async () => {

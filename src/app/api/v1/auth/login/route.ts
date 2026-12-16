@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     if (!assertSameOrigin(req)) return fail("Invalid request origin.", 403);
 
     const ip = await getClientIp(req);
-    const rl = checkRateLimit(`auth:login:${ip}`, 25, 15 * 60 * 1000);
+    const rl = await checkRateLimit(`auth:login:${ip}`, 25, 15 * 60 * 1000);
     if (!rl.allowed) return fail("Too many login attempts. Try again shortly.", 429);
 
     const body = await req.json();

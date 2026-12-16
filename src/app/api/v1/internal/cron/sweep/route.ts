@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { getEnv } from "@/lib/env";
+import { prisma } from "@/server/db/prisma";
 import { getCurrentUser } from "@/server/security/session";
 import { sweepOverdueComplaints } from "@/server/services/sla";
 import { processDueDispatches } from "@/server/services/routing";
@@ -22,15 +23,32 @@ async function handleSweep(req: NextRequest) {
       return fail("Unauthorized cron trigger.", 401);
     }
 
-    const [slaSweep, retriedDispatches] = await Promise.all([
-      sweepOverdueComplaints(),
-      processDueDispatches(),
-    ]);
+    const now = new Date();
+    const otpCutoff = new Date(now.getTime() - 24 * 3600 * 1000);
+    const sessionCutoff = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
+
+    const [slaSweep, retriedDispatches, prunedOtps, prunedSessions, prunedBuckets] =
+      await Promise.all([
+        sweepOverdueComplaints(),
+        processDueDispatches(),
+        prisma.otpRecord.deleteMany({ where: { expiresAt: { lt: otpCutoff } } }),
+        prisma.session.deleteMany({
+          where: {
+            OR: [{ expiresAt: { lt: sessionCutoff } }, { revokedAt: { lt: sessionCutoff } }],
+          },
+        }),
+        prisma.rateLimitBucket.deleteMany({ where: { resetAt: { lt: now } } }),
+      ]);
 
     return ok({
       slaSweep,
       retriedDispatches: retriedDispatches.length,
-      executedAt: new Date().toISOString(),
+      retentionCleanup: {
+        prunedOtps: prunedOtps.count,
+        prunedSessions: prunedSessions.count,
+        prunedRateLimitBuckets: prunedBuckets.count,
+      },
+      executedAt: now.toISOString(),
     });
   } catch (err) {
     return handleApiError(err);

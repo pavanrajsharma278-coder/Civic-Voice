@@ -7,6 +7,10 @@ import { KeyRound, Mail, Phone, ShieldCheck, Sparkles } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
 import { cn } from "@/lib/utils";
 
+const SHOW_DEMO_LOGIN =
+  process.env.NODE_ENV !== "production" ||
+  process.env.NEXT_PUBLIC_ENABLE_DEMO_LOGIN === "true";
+
 const DEMO_ACCOUNTS = [
   { label: "Citizen (Ananya)", email: "citizen@civicvoice.local", role: "CITIZEN" },
   { label: "Officer (South Zone)", email: "officer.south@civicvoice.local", role: "OFFICER" },
@@ -271,28 +275,30 @@ export default function LoginPage() {
         </p>
       </div>
 
-      {/* Quick Demo Persona Switcher */}
-      <div className="glass-panel rounded-3xl p-5 space-y-3">
-        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-          <Sparkles className="w-3.5 h-3.5" /> Demonstration Environment Quick Access
+      {/* Quick Demo Persona Switcher (disabled in production unless explicitly enabled) */}
+      {SHOW_DEMO_LOGIN && (
+        <div className="glass-panel rounded-3xl p-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+            <Sparkles className="w-3.5 h-3.5" /> Demonstration Environment Quick Access
+          </div>
+          <p className="text-[11px] text-slate-500">
+            One-click sign-in for seeded demo personas (Password:{" "}
+            <code className="font-mono">CivicVoice@2026!</code>).
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {DEMO_ACCOUNTS.map((acc) => (
+              <button
+                key={acc.email}
+                type="button"
+                onClick={() => handleDemoLogin(acc.email)}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-civic-600 hover:text-white text-xs font-medium transition-colors"
+              >
+                {acc.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <p className="text-[11px] text-slate-500">
-          One-click sign-in for seeded demo personas (Password:{" "}
-          <code className="font-mono">CivicVoice@2026!</code>).
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {DEMO_ACCOUNTS.map((acc) => (
-            <button
-              key={acc.email}
-              type="button"
-              onClick={() => handleDemoLogin(acc.email)}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-civic-600 hover:text-white text-xs font-medium transition-colors"
-            >
-              {acc.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      )}
     </div>
   );
 }
